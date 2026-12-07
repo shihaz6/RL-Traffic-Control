@@ -206,6 +206,7 @@ function buildPanels() {
     statsEl: $(i === 0 ? 'statsA' : 'statsB'),
     titleEl: $(i === 0 ? 'titleA' : 'titleB'),
     snap: null,
+    departed: new Map(),
     hist: [],
     nextSample: 0,
     view: { zoom: 1, panX: 0, panY: 0 },
@@ -224,6 +225,7 @@ function applyDemand() {
   const scale = rateScale();
   for (const p of panels) {
     p.sim.set_demand(scenario, scale);
+    p.departed.clear();
     p.hist = [];
     p.nextSample = p.snap ? p.snap.time : 0;
   }
@@ -235,6 +237,7 @@ function applyController(index) {
   const id = index === 0 ? $('ctrlA').value : $('ctrlB').value;
   p.controller = id;
   p.sim.set_controller(id);
+  p.departed.clear();
   p.titleEl.textContent = controllerName(id);
   p.hist = [];
   p.nextSample = p.snap ? p.snap.time : 0;
@@ -248,11 +251,39 @@ function resetAll() {
     p.hist = [];
     p.nextSample = 0;
     p.snap = null;
+    p.departed.clear();
   }
   owed = 0;
 }
 
 // ----- frame loop --------------------------------------------------------------
+
+// The simulator removes a vehicle once it has left the junction box, but the
+// outbound road is not simulated. So a vehicle that leaves is kept on screen
+// for a while, moving on at the speed it left with, and then dropped.
+const DEPARTED_LENGTH_M = 60;
+
+function trackDeparted(p, prev) {
+  const stop = geo.approach_length_m;
+  const dt = prev ? Math.max(0, p.snap.time - prev.time) : 0;
+  for (const [id, d] of p.departed) {
+    d.v.x += d.v.v * dt;
+    if (d.v.x - stop > DEPARTED_LENGTH_M) p.departed.delete(id);
+  }
+  if (!prev) return;
+  const present = new Set(p.snap.vehicles.map((v) => v.id));
+  for (const v of prev.vehicles) {
+    if (!present.has(v.id) && v.x > stop && !p.departed.has(v.id)) {
+      p.departed.set(v.id, { v: { ...v, wait: 0 } });
+    }
+  }
+}
+
+function withDeparted(p) {
+  if (p.departed.size === 0) return p.snap;
+  const ghosts = [...p.departed.values()].map((d) => d.v);
+  return { ...p.snap, vehicles: p.snap.vehicles.concat(ghosts) };
+}
 
 function frame(now) {
   const elapsed = Math.min(0.1, (now - lastFrame) / 1000); // seconds, capped
@@ -267,10 +298,12 @@ function frame(now) {
 
   for (const p of panels) {
     if (steps > 0) p.sim.step(steps);
+    const prev = p.snap;
     p.snap = JSON.parse(p.sim.snapshot());
+    trackDeparted(p, prev);
     sample(p);
     fitCanvasToPanel(p);
-    drawJunction(p.ctx, p.snap, geo, p.view);
+    drawJunction(p.ctx, withDeparted(p), geo, p.view);
     showHeader(p);
     showStats(p);
   }
