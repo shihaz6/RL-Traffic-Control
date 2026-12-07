@@ -160,3 +160,26 @@ canvas.junction.dragging { cursor: grabbing; }
 .sw.ring { background: transparent; border: 2px solid #ef476f; }
 
 .note { color: var(--muted); margin-top: 14px; max-width: 900px; }
+
+/* Narrower windows: the junction and the charts stack, one above the other. */
+@media (max-width: 1100px) {
+  .stage { grid-template-columns: minmax(0, 1fr); }
+  .stage .right { margin-top: 4px; }
+}
+
+/* Phone-sized windows: tighter spacing, controls use the full width. */
+@media (max-width: 640px) {
+  body { padding: 10px; font-size: 15px; }
+  h1 { font-size: 22px; }
+  .sub { display: block; font-size: 14px; }
+  .controls { gap: 10px; padding: 10px; }
+  .controls label { width: 100%; justify-content: space-between; }
+  .controls select, .controls input[type="number"] { flex: 1; min-width: 0; }
+  .controls input[type="number"] { width: auto; }
+  .controls input[type="range"] { flex: 1; width: auto; }
+  .group { flex: 1; }
+  .group button { flex: 1; }
+  .panel { padding: 8px; }
+  .ptop { flex-wrap: wrap; }
+  canvas.junction { width: 100%; }
+}
