@@ -23,7 +23,7 @@ The Gymnasium environment that uses it is `rl/traffic_env.py`.
 
 Run from the repository root. This was run from a fresh clone of the branch on
 2026-12-07 (Windows 11, Python 3.15, Rust 1.100): every step succeeded and
-`pytest rl/tests` gave 28 passed.
+`pytest rl/tests` gave 37 passed (the check was run on the final commit of this branch; see the pull request).
 
 ```powershell
 python -m venv .venv
