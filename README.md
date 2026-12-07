@@ -10,7 +10,7 @@ traffic lights. No SUMO or other traffic engine is used.
 |---|---|
 | 1. Rust core: one lane, vehicles follow each other, unit tests | Done |
 | 2. Full junction: signals with safety layer, mixed vehicles, turning, realism tests | Done |
-| 3. Fixed-timer and Max-Pressure baselines, results table | Not started |
+| 3. Fixed-timer and Max-Pressure baselines, scenarios, results table | Done |
 | 4. Web page (Rust core compiled to WebAssembly) | Not started |
 | 5. Python module and Gymnasium environment | Not started |
 | 6. PPO training, policy export, comparison | Not started |
@@ -28,18 +28,85 @@ traffic lights. No SUMO or other traffic engine is used.
 * **Car following**: the Intelligent Driver Model (IDM) for every vehicle.
   Vehicles stop at the stop line on red, and on amber only if they can stop
   comfortably.
+* **Driver variation**: each arriving driver gets a personal deviation drawn
+  from the seeded generator, within the vehicle's `imperfection`. An
+  aggressive driver wants a higher speed and keeps a shorter time gap. Same
+  seed gives the same drivers; a different seed gives different ones.
 * **Filtering**: motorcycles and three-wheelers can move sideways past slow
   cars and reach the front of a queue. A sideways move is only made if the new
   spot is free, so filtering never causes a collision.
+* **Controllers**:
+  * *Fixed timer*: 30 s green per approach, in turn.
+  * *Max-Pressure*: gives green to the approach with the most vehicles waiting.
+    Ties go to the approach already green. Its requests go through the safety
+    layer like any other controller's.
+* **Scenarios** (exact arrival rates per approach, vehicles per hour):
+
+  | Scenario | N | E | S | W | Total |
+  |---|---|---|---|---|---|
+  | light | 150 | 150 | 150 | 150 | 600 |
+  | normal | 300 | 300 | 300 | 300 | 1,200 |
+  | peak | 650 | 650 | 650 | 650 | 2,600 |
+  | uneven | 200 | 550 | 200 | 200 | 1,150 (East busy) |
+
 * **Sensor**: the controller sees queue length, waiting times and the phase,
   exactly, through `sensor::observe`.
+
+## Results: one simulated hour, 10 seeds
+
+Produced by `cargo run --release --example scenario_table`. Each value is the
+mean ± standard deviation across the 10 seeds (1 to 10).
+
+| Controller | Scenario | Veh/h | Avg delay (s) | Avg queue (veh) | Worst wait (s) |
+|---|---|---|---|---|---|
+| Fixed timer | light | 600 | 39.2 ± 0.9 | 5.6 ± 0.2 | 90.6 ± 0.7 |
+| Fixed timer | normal | 1200 | 42.2 ± 0.6 | 11.7 ± 0.4 | 91.4 ± 0.8 |
+| Fixed timer | peak | 2600 | 58.5 ± 3.8 | 34.5 ± 3.0 | 92.5 ± 0.2 |
+| Fixed timer | uneven | 1150 | 43.9 ± 1.3 | 11.6 ± 0.6 | 91.8 ± 0.6 |
+| Max-Pressure | light | 600 | 15.1 ± 0.7 | 1.6 ± 0.1 | 71.0 ± 12.2 |
+| Max-Pressure | normal | 1200 | 20.8 ± 0.8 | 4.7 ± 0.3 | 85.3 ± 6.7 |
+| Max-Pressure | peak | 2600 | 231.0 ± 31.1 | 143.7 ± 24.8 | 509.8 ± 66.6 |
+| Max-Pressure | uneven | 1150 | 19.7 ± 0.9 | 4.1 ± 0.3 | 89.7 ± 5.7 |
+
+**What the table shows**
+
+* Max-Pressure has much lower delay and queues than the fixed timer in the
+  light, normal and uneven scenarios. In the uneven scenario it halves the
+  delay (19.7 s against 43.9 s).
+* At peak demand Max-Pressure collapses: queues grow without limit and the
+  worst wait reaches about 510 s.
+* **Why it collapses** (measured in a separate run, not in the table): at peak
+  Max-Pressure changes the signal 299 times an hour, against 119 for the fixed
+  timer. It spends 1,500 s of the hour in amber and all-red, against 595 s, and
+  serves 2,332 vehicles, against 2,562. Max-Pressure has no hysteresis, so a
+  queue one vehicle longer than the green's own is enough to switch, and each
+  switch costs 5 s of lost time. A version with a minimum pressure difference
+  or a minimum-switch interval would likely fix this, but it has not been
+  tried, so this is not yet established.
+* **Worst wait above 90 s is not a safety failure.** The safety layer bounds the
+  time an approach goes without green, not how long one vehicle waits. Once an
+  approach is oversaturated, vehicles queue for several cycles, so a single
+  vehicle can wait far longer than 90 s. The fixed timer stays near 90 s only
+  because it never falls behind at these demands.
+
+**Measurement notes**
+* "Avg delay" is the extra time from arrival to exit, compared with driving at
+  full speed. Time waiting outside the junction counts.
+* "Avg queue" is the number of vehicles on the approaches plus those waiting to
+  enter, averaged over every 0.1 s step of the hour. The sensor counts only
+  nearly stopped vehicles on the approaches, so vehicles still moving through
+  the stop line are not in this figure.
+* "Worst wait" is the longest any single vehicle has been stopped or waiting at
+  any moment of the hour.
+* Each run starts from an empty junction, so the figures include the start-up
+  period.
 
 ## Folder layout
 
 ```
 RL-Traffic-Control/
 ├── README.md               this file
-├── config/default.toml     every tunable number (timing, demand, vehicle presets)
+├── config/default.toml     every tunable number (timing, demand, scenarios, vehicles)
 └── core/                   crate `traffic_core`: headless simulation engine
     ├── Cargo.toml          crate settings and dependencies
     ├── src/
@@ -49,13 +116,16 @@ RL-Traffic-Control/
     │   ├── vehicle.rs      vehicle types, presets, IDM, sideways footprint
     │   ├── lane.rs         one lane: stop line, filtering, entry and exit
     │   ├── signal.rs       four approaches, yellow/all-red, safety layer
-    │   ├── controller.rs   Controller trait and a fixed-timer controller
+    │   ├── controller.rs   Controller trait, fixed timer, Max-Pressure
     │   ├── sensor.rs       what a controller is allowed to see
-    │   └── junction.rs     four approaches x two lanes, arrivals, turns, stats
+    │   ├── junction.rs     four approaches x two lanes, arrivals, turns, stats
+    │   └── experiment.rs   one-hour runs and the metrics that are compared
     ├── tests/
-    │   └── realism.rs      whole-junction realism checks
+    │   ├── realism.rs      whole-junction realism checks
+    │   └── controllers.rs  Max-Pressure with the safety layer
     └── examples/
-        └── junction_text.rs   10-minute text view of the junction
+        ├── junction_text.rs   10-minute text view of the junction
+        └── scenario_table.rs  the results table above
 ```
 
 ## Requirements
@@ -69,7 +139,7 @@ Run everything from the `core` folder:
 ```bash
 cd core
 
-# All unit tests and realism checks
+# All unit, realism and controller tests
 cargo test
 
 # Realism checks with their numbers printed
@@ -77,6 +147,9 @@ cargo test --test realism -- --nocapture --test-threads=1
 
 # Text view: 10 minutes at a fixed 30 s green per approach
 cargo run --example junction_text
+
+# Results table: 2 controllers x 4 scenarios x 10 seeds x 1 hour (about 45 s in release)
+cargo run --release --example scenario_table
 ```
 
 ### What the realism checks prove
@@ -84,11 +157,21 @@ cargo run --example junction_text
 | Check | What it tests |
 |---|---|
 | `no_overlaps_and_no_junction_conflicts_over_one_hour` | No two vehicles overlap; no vehicle from another approach is in the junction box while a different approach has green. |
-| `queue_discharging_from_red_releases_at_a_plausible_rate` | Cars leave a queue at about 1,950 veh/h per lane (accepted band 1,500 to 2,100). |
+| `queue_discharging_from_red_releases_at_a_plausible_rate` | Cars leave a queue at about 1,830 veh/h per lane (accepted band 1,600 to 2,000). |
 | `queues_build_under_overload_and_clear_when_demand_stops` | Short queues at normal demand; queues grow under overload and clear afterwards. |
 | `same_seed_gives_identical_runs_and_different_seed_does_not` | Reproducible by seed. |
+| `driver_variation_differs_between_seeds_and_repeats_within_a_seed` | Driver deviations are seeded and stay within the configured imperfection. |
 | `safety_layer_keeps_every_approach_getting_green_under_a_stubborn_controller` | A controller that asks for one approach forever cannot starve the others. |
 | `turning_movements_follow_the_configured_shares` | Left, straight and right shares match the config. |
+
+### What the controller tests prove
+
+| Check | What it tests |
+|---|---|
+| Max-Pressure unit tests (4) | Asks for the most pressured approach; holds when the current one is most pressured; ties keep the current green; does nothing during amber or all-red. |
+| `max_pressure_serves_the_most_pressured_approach_once_minimum_green_has_passed` | With 20 cars on East and 2 on North, the switch to East comes at 12 s: the 7 s minimum green, then amber and all-red. |
+| `safety_layer_overrides_max_pressure_when_its_choice_would_hold_forever` | With 40 cars on North, Max-Pressure keeps asking to hold, and the green changes at 65 s (60 s maximum green plus amber and all-red). |
+| `starved_approaches_are_still_served_when_one_approach_is_always_pressured` | With North overloaded, East still gets at least 5 greens in 20 minutes, and never waits 200 s or more between them. |
 
 ## Notes for a Rust beginner
 
@@ -97,25 +180,32 @@ cargo run --example junction_text
 * **`cargo test`**: builds and runs every `#[test]` function.
 * **integration tests** (`core/tests/`): test the crate from the outside, using only its public API.
 * **`cargo run --example name`**: builds and runs a program in `core/examples/`.
+* **`--release`**: an optimised build, much faster for long simulations.
 * **IDM** (Intelligent Driver Model): the formula that decides how hard a
   vehicle accelerates or brakes, based on the gap and speed of the car in front.
 * **Placeholders**: `width`, `time_headway`, `imperfection`, `lateral_speed_mps`,
   `filter_speed_kmh` and `filter_range_m` in `config/default.toml` are guesses.
-  They will be calibrated against real traffic counts later.
+  They will be calibrated against real traffic counts later. The car
+  `time_headway` was raised from 1.2 s to 1.35 s, which moved the car discharge
+  rate from 1,952 to 1,831 veh/h.
 
-## Simplifications in milestone 2
+## Simplifications
 
-* Outbound roads are free-flowing: vehicles leave the junction and do not
-  queue downstream.
-* Vehicles inside the junction box are modelled as continuing along their
-  inbound lane, so a vehicle turning right can be followed by one going
-  straight without a crossing conflict being modelled in detail. The
-  signal phases prevent conflicts between approaches.
-* Lane changes other than filtering are not modelled.
+* **Outbound roads never back up.** Vehicles leave the junction and join a
+  free-flowing road. This is why Max-Pressure's downstream term is always zero.
+* **The junction box is not modelled.** Vehicles inside it are followed as if
+  they were still on their inbound lane, which is conservative. The signal
+  phases prevent conflicts between approaches. Crossing conflicts are checked
+  by the realism test, not by geometry.
+* **No lane changes** except sideways filtering by motorcycles and three-wheelers.
+* **Imperfection** only varies desired speed and time gap. It does not add
+  random braking or reaction delays.
+* **Fixed-timer green** is 30 s for every approach, chosen without tuning.
+* Results are for one junction, one set of placeholder values, and the 1-hour
+  horizon described above.
 
 ## Planned (later milestones)
 
-* Fixed-timer and Max-Pressure baselines with a results table (milestone 3).
 * WebAssembly build for the browser (`wasm-pack`), Python module (`maturin`).
 * Web page built with Vite, plain JavaScript and Canvas.
 * Training with Stable-Baselines3 (PPO).
