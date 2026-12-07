@@ -28,6 +28,21 @@ impl Rng {
         z ^ (z >> 31)
     }
 
+    /// Pick an index at random, where index `i` is chosen with probability
+    /// `weights[i] / sum(weights)`. Used for vehicle types and turns.
+    pub fn weighted_index(&mut self, weights: &[f64]) -> usize {
+        let total: f64 = weights.iter().sum();
+        let mut roll = self.next_f64() * total;
+        for (i, weight) in weights.iter().enumerate() {
+            if roll < *weight {
+                return i;
+            }
+            roll -= weight;
+        }
+        // Only reached through rounding error: fall back to the last index.
+        weights.len() - 1
+    }
+
     /// Random number in the half-open range [0, 1).
     pub fn next_f64(&mut self) -> f64 {
         // Keep the top 53 bits: exactly the precision of an f64 mantissa.
@@ -53,6 +68,18 @@ mod tests {
         let mut a = Rng::new(1);
         let mut b = Rng::new(2);
         assert_ne!(a.next_u64(), b.next_u64());
+    }
+
+    #[test]
+    fn weighted_index_never_picks_zero_weight_and_follows_weights() {
+        let mut rng = Rng::new(3);
+        let mut counts = [0u32; 3];
+        for _ in 0..30_000 {
+            counts[rng.weighted_index(&[1.0, 0.0, 3.0])] += 1;
+        }
+        assert_eq!(counts[1], 0, "zero weight must never be chosen");
+        let share_first = counts[0] as f64 / 30_000.0;
+        assert!((share_first - 0.25).abs() < 0.01, "share {share_first}");
     }
 
     #[test]
