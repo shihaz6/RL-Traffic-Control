@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod controller;
+pub mod experiment;
 pub mod junction;
 pub mod lane;
 pub mod rng;
