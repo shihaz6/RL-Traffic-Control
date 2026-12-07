@@ -21,6 +21,16 @@ pub struct Config {
     pub signal: SignalConfig,
     /// One entry per vehicle type, written as `[[vehicle]]` in the TOML file.
     pub vehicle: Vec<VehicleSpec>,
+    /// Named demand patterns, written as `[[scenario]]`.
+    pub scenario: Vec<ScenarioConfig>,
+}
+
+/// A named demand pattern with an exact arrival rate for each approach.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScenarioConfig {
+    pub name: String,
+    /// Arrivals per hour at each approach: North, East, South, West.
+    pub rates_veh_per_hour: [f64; 4],
 }
 
 /// Timing and randomness settings.
@@ -127,6 +137,13 @@ mod tests {
         assert!(config.demand.mix.iter().all(|m| m.weight > 0.0));
         let j = &config.junction;
         assert!(j.share_left + j.share_straight + j.share_right > 0.0);
+    }
+
+    #[test]
+    fn the_four_named_scenarios_are_present() {
+        let config = Config::default_config();
+        let names: Vec<&str> = config.scenario.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["light", "normal", "peak", "uneven"]);
     }
 
     #[test]
