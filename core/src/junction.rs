@@ -296,15 +296,17 @@ mod tests {
     }
 
     #[test]
-    fn holding_the_signal_stops_other_approaches_but_the_green_one_flows() {
+    fn signal_keeps_cycling_even_if_the_controller_always_holds() {
+        // The controller never asks for a change. The safety layer's maximum
+        // green must still rotate the signal, so vehicles keep getting served.
         let config = Config::default_config();
         let mut junction = Junction::new(&config);
         let mut hold = Hold;
         for _ in 0..3000 {
-            // 300 s with North green forever (safety forces switches after 60 s,
-            // so this just checks the signal keeps running).
+            // 300 s
             junction.step(&mut hold);
         }
         assert!(junction.stats().served > 0);
+        assert_ne!(junction.signal().green(), Approach::North, "signal should have moved on");
     }
 }
