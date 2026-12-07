@@ -28,12 +28,13 @@ def model() -> PPO:
 
 
 def test_exported_json_has_the_agreed_shape(model, tmp_path):
-    exported = ep.export_policy(model, source_name="test.zip", version=1)
+    exported = ep.export_policy(model, version=1)
     path = tmp_path / "policy.json"
     path.write_text(json.dumps(exported))
 
     raw = json.loads(path.read_text())
     assert raw["version"] == 1
+    assert set(raw) == {"version", "obs_size", "obs_scale", "action_map", "layers", "output"}
     assert raw["obs_size"] == 14
     assert raw["action_map"] == ["N", "E", "S", "W"]
     assert raw["obs_scale"] == {"queue": 50.0, "wait": 120.0, "max_green_s": 60.0}
@@ -45,7 +46,7 @@ def test_exported_json_has_the_agreed_shape(model, tmp_path):
 
 def test_exported_policy_matches_model_on_every_decision(model, tmp_path):
     path = tmp_path / "policy.json"
-    path.write_text(json.dumps(ep.export_policy(model, source_name="test.zip", version=1)))
+    path.write_text(json.dumps(ep.export_policy(model, version=1)))
     policy = ep.load_policy(path)
 
     result = ep.check_policy(
@@ -61,7 +62,7 @@ def test_exported_policy_matches_model_on_every_decision(model, tmp_path):
 
 
 def test_load_policy_rejects_wrong_observation_size(model, tmp_path):
-    raw = ep.export_policy(model, source_name="test.zip", version=1)
+    raw = ep.export_policy(model, version=1)
     raw["obs_size"] = 12
     path = tmp_path / "bad.json"
     path.write_text(json.dumps(raw))
@@ -71,7 +72,7 @@ def test_load_policy_rejects_wrong_observation_size(model, tmp_path):
 
 
 def test_load_policy_rejects_wrong_layer_wiring(model, tmp_path):
-    raw = ep.export_policy(model, source_name="test.zip", version=1)
+    raw = ep.export_policy(model, version=1)
     raw["layers"][1]["weight"] = [[0.0] * 10 for _ in range(64)]  # input 10, should be 64
     path = tmp_path / "bad.json"
     path.write_text(json.dumps(raw))
