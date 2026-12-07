@@ -77,6 +77,109 @@ function bindControls() {
       for (const b of document.querySelectorAll('[data-speed]')) b.classList.toggle('on', b === button);
     });
   }
+  for (const button of document.querySelectorAll('[data-zoom]')) {
+    button.addEventListener('click', () => {
+      const index = Number(button.dataset.panel);
+      if (button.dataset.zoom === 'fit') resetView(index);
+      else zoomPanel(index, button.dataset.zoom === 'in' ? 1.25 : 1 / 1.25, null);
+    });
+  }
+  bindPanelView(0);
+  bindPanelView(1);
+}
+
+// ----- zoom and pan ------------------------------------------------------------
+
+const ZOOM_MIN = 0.5; // the whole approach fits
+const ZOOM_MAX = 8;
+
+// Scroll to zoom about the cursor, drag to pan. Listeners live on the canvas
+// elements, which are reused when the panels are rebuilt, so bind them once.
+function bindPanelView(index) {
+  const canvas = $(index === 0 ? 'cvA' : 'cvB');
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      zoomPanel(index, e.deltaY < 0 ? 1.15 : 1 / 1.15, e);
+    },
+    { passive: false },
+  );
+  let drag = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.classList.add('dragging');
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const p = panels[index];
+    if (!drag || !p || drag.id !== e.pointerId) return;
+    const ratio = canvasRatio(canvas);
+    p.view.panX += (e.clientX - drag.x) * ratio;
+    p.view.panY += (e.clientY - drag.y) * ratio;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    if (p) clampPan(p);
+  });
+  const endDrag = (e) => {
+    if (drag && drag.id === e.pointerId) {
+      drag = null;
+      canvas.classList.remove('dragging');
+    }
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+}
+
+// Canvas pixels per CSS pixel on screen.
+function canvasRatio(canvas) {
+  return canvas.width / canvas.getBoundingClientRect().width;
+}
+
+// Multiply the zoom by `factor`. With a mouse event, the point under the
+// cursor stays under the cursor; otherwise the centre stays put.
+function zoomPanel(index, factor, event) {
+  const p = panels[index];
+  if (!p) return;
+  const v = p.view;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.zoom * factor));
+  const k = next / v.zoom;
+  if (event) {
+    const rect = p.canvas.getBoundingClientRect();
+    const ratio = canvasRatio(p.canvas);
+    const mx = (event.clientX - rect.left) * ratio - p.canvas.width / 2;
+    const my = (event.clientY - rect.top) * ratio - p.canvas.height / 2;
+    v.panX = mx - (mx - v.panX) * k;
+    v.panY = my - (my - v.panY) * k;
+  } else {
+    v.panX *= k;
+    v.panY *= k;
+  }
+  v.zoom = next;
+  clampPan(p);
+}
+
+function resetView(index) {
+  const p = panels[index];
+  if (p) p.view = { zoom: 1, panX: 0, panY: 0 };
+}
+
+// Keep the junction centre on the canvas.
+function clampPan(p) {
+  const limitX = p.canvas.width / 2;
+  const limitY = p.canvas.height / 2;
+  p.view.panX = Math.max(-limitX, Math.min(limitX, p.view.panX));
+  p.view.panY = Math.max(-limitY, Math.min(limitY, p.view.panY));
+}
+
+// Keep the drawing buffer the same size as the canvas on screen, so the
+// junction is fitted to the panel at any window size and stays sharp.
+function fitCanvasToPanel(p) {
+  const size = Math.round(p.canvas.clientWidth * (window.devicePixelRatio || 1));
+  if (size > 0 && p.canvas.width !== size) {
+    p.canvas.width = size;
+    p.canvas.height = size;
+  }
 }
 
 // Create one simulation per panel from the current controls.
@@ -100,6 +203,7 @@ function buildPanels() {
     snap: null,
     hist: [],
     nextSample: 0,
+    view: { zoom: 1, panX: 0, panY: 0 },
   }));
   for (const p of panels) p.ctx = p.canvas.getContext('2d');
   $('panelB').hidden = !compare;
@@ -160,7 +264,8 @@ function frame(now) {
     if (steps > 0) p.sim.step(steps);
     p.snap = JSON.parse(p.sim.snapshot());
     sample(p);
-    drawJunction(p.ctx, p.snap, geo);
+    fitCanvasToPanel(p);
+    drawJunction(p.ctx, p.snap, geo, p.view);
     showStats(p);
   }
   if (panels.length === 2) showComparison();
