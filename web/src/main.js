@@ -7,6 +7,7 @@
 import init, { Sim, config_json } from '../../bindings/wasm/pkg/traffic_wasm.js';
 import { drawJunction } from './render.js';
 import { drawChart } from './charts.js';
+import { loadPolicy, buildObservation, selectAction } from './policy.js';
 
 const APPROACH_NAMES = ['North', 'East', 'South', 'West'];
 const APPROACH_COLORS = ['#56ccf2', '#6fcf97', '#f2c94c', '#eb5757'];
@@ -19,6 +20,7 @@ const $ = (id) => document.getElementById(id);
 
 let cfg;
 let geo;
+let rlPolicy = null;
 let panels = [];
 let paused = false;
 let speed = 1;
@@ -30,6 +32,7 @@ async function main() {
   await init();
   cfg = JSON.parse(config_json());
   geo = { approach_length_m: cfg.approach_length_m, lane_width_m: cfg.lane_width_m };
+  rlPolicy = await loadPolicy().catch(() => null);
   populateControls();
   bindControls();
   buildPanels();
@@ -45,9 +48,9 @@ function populateControls() {
   $('scenario').value = 'normal';
   for (const select of [$('ctrlA'), $('ctrlB')]) {
     for (const c of cfg.controllers) select.append(new Option(c.name, c.id));
-    // Placeholder for the learned policy, arriving in milestone 6.
-    const rl = new Option('RL policy (milestone 6)', 'rl');
-    rl.disabled = true;
+    const label = rlPolicy ? `RL policy (${rlPolicy.version})` : 'RL policy (no policy.json)';
+    const rl = new Option(label, 'rl');
+    rl.disabled = !rlPolicy;
     select.append(rl);
   }
   $('ctrlA').value = 'fixed';
@@ -91,7 +94,8 @@ function buildPanels() {
   panels = ids.map((controller, i) => ({
     index: i,
     controller,
-    sim: new Sim(seed, controller, scenario, scale),
+    // Temporary WASM fallback until Workstream 1 exposes an RL phase hook.
+    sim: new Sim(seed, controller === 'rl' ? 'max_pressure' : controller, scenario, scale),
     color: PANEL_COLORS[i],
     canvas: $(i === 0 ? 'cvA' : 'cvB'),
     statsEl: $(i === 0 ? 'statsA' : 'statsB'),
@@ -124,7 +128,7 @@ function applyController(index) {
   if (!p) return;
   const id = index === 0 ? $('ctrlA').value : $('ctrlB').value;
   p.controller = id;
-  p.sim.set_controller(id);
+  p.sim.set_controller(id === 'rl' ? 'max_pressure' : id);
   p.titleEl.textContent = controllerName(id);
   p.hist = [];
   p.nextSample = p.snap ? p.snap.time : 0;
@@ -157,6 +161,19 @@ function frame(now) {
   for (const p of panels) {
     if (steps > 0) p.sim.step(steps);
     p.snap = JSON.parse(p.sim.snapshot());
+    if (p.controller === 'rl' && rlPolicy) {
+      const interval = rlPolicy.decision_interval_s ?? 5;
+      if (p.nextRlDecision === undefined || p.snap.time >= p.nextRlDecision) {
+        const obs = buildObservation(rlPolicy, {
+          queues: p.snap.queues ?? [0, 0, 0, 0],
+          waits: p.snap.waits ?? [0, 0, 0, 0],
+          phaseIndex: p.snap.phase ?? 0,
+          timeInPhase: p.snap.time_in_phase ?? 0,
+        });
+        p.rlAction = selectAction(rlPolicy, obs);
+        p.nextRlDecision = p.snap.time + interval;
+      }
+    }
     sample(p);
     drawJunction(p.ctx, p.snap, geo);
     showStats(p);
