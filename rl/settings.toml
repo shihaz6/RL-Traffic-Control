@@ -30,6 +30,7 @@ scenarios = ["light", "normal", "peak", "uneven"]   # randomised each episode
 demand_scale_min = 0.6          # multiplier on the scenario's arrival rates
 demand_scale_max = 1.4
 queue_second_reward_scale = 0.01   # reward = -(true queue-seconds in the decision) * this
+switch_penalty = 0.0              # extra cost per switch (0 = the documented reward)
 
 [train]
 total_timesteps = 10000         # smoke test size; real runs will be much larger
@@ -55,3 +56,10 @@ fixed_green_s = 30.0
 # no evaluation demand level was seen in training.
 seeds = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009]
 demand_scales = [0.5, 1.45, 1.55]
+
+[tune]
+# Validation set for choosing training settings (not reported as results).
+# Seeds and demand levels are different from [eval]; the demand levels are inside
+# the training range, so this set measures the model where it was trained.
+seeds = [2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009]
+demand_scales = [0.8, 1.2]
