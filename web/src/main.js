@@ -266,6 +266,7 @@ function frame(now) {
     sample(p);
     fitCanvasToPanel(p);
     drawJunction(p.ctx, p.snap, geo, p.view);
+    showHeader(p);
     showStats(p);
   }
   if (panels.length === 2) showComparison();
@@ -292,31 +293,49 @@ function sample(p) {
   if (p.hist.length > HISTORY_LIMIT) p.hist.splice(0, p.hist.length - HISTORY_LIMIT);
 }
 
-function showStats(p) {
+// The panel header: the controller name and the key live numbers.
+function showHeader(p) {
   const s = p.snap;
   const worst = Math.max(...s.approaches.map((a) => a.max_wait));
+  p.titleEl.innerHTML =
+    `<span class="name">${controllerName(p.controller)}</span>` +
+    `<span class="kpis">` +
+    `<span>Avg delay <b>${s.stats.avg_delay.toFixed(1)} s</b></span>` +
+    `<span>Waiting <b>${s.stats.waiting}</b></span>` +
+    `<span>Worst wait <b>${worst.toFixed(0)} s</b></span>` +
+    `</span>`;
+}
+
+function showStats(p) {
+  const s = p.snap;
   const outside = s.approaches.reduce((sum, a) => sum + a.outside, 0);
   p.statsEl.innerHTML = [
     `Time ${s.time.toFixed(0)} s · green ${APPROACH_NAMES[s.green]} (${phaseText(s.phase)}, ${s.time_in_phase.toFixed(1)} s)`,
-    `Arrived ${s.stats.arrivals} · served ${s.stats.served} · waiting now ${s.stats.waiting}` +
-      (outside ? ` (${outside} outside the junction)` : ''),
-    `Average delay <b>${s.stats.avg_delay.toFixed(1)} s</b> · worst wait ${worst.toFixed(0)} s`,
+    `Arrived ${s.stats.arrivals} · served ${s.stats.served}` +
+      (outside ? ` · ${outside} waiting outside the junction` : ''),
   ].join('<br>');
 }
 
+// The compare banner: how much less average delay the better controller has.
 function showComparison() {
   const [a, b] = panels.map((p) => p.snap.stats.avg_delay);
   if (panels[0].snap.stats.served === 0 || panels[1].snap.stats.served === 0) {
     $('banner').textContent = 'Comparing average delay… (waiting for the first vehicles to leave)';
     return;
   }
-  const diff = b - a;
-  const better = diff < 0 ? panels[1] : panels[0];
-  const pct = (Math.abs(diff) / Math.max(a, b)) * 100;
-  $('banner').textContent =
-    `Average delay: ${controllerName(panels[0].controller)} ${a.toFixed(1)} s · ` +
-    `${controllerName(panels[1].controller)} ${b.toFixed(1)} s · ` +
-    `${controllerName(better.controller)} is ${pct.toFixed(0)}% lower`;
+  const diff = Math.abs(b - a);
+  const pct = (diff / Math.max(a, b)) * 100;
+  const summary =
+    `<span class="small">Average delay: ${controllerName(panels[0].controller)} ${a.toFixed(1)} s · ` +
+    `${controllerName(panels[1].controller)} ${b.toFixed(1)} s</span>`;
+  if (diff < 0.05) {
+    $('banner').innerHTML = `<span class="big">Same average delay so far</span>${summary}`;
+    return;
+  }
+  const better = b < a ? panels[1] : panels[0];
+  $('banner').innerHTML =
+    `<span class="big">${controllerName(better.controller)}: ${diff.toFixed(1)} s less delay (${pct.toFixed(0)}%)</span>` +
+    summary;
 }
 
 function updateCharts() {
