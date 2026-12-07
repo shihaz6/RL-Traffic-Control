@@ -177,6 +177,11 @@ function clampPan(p) {
 function fitCanvasToPanel(p) {
   const size = Math.round(p.canvas.clientWidth * (window.devicePixelRatio || 1));
   if (size > 0 && p.canvas.width !== size) {
+    // Pan is stored in canvas pixels, so scale it with the canvas: the junction
+    // keeps its place on screen, and Fit still centres it.
+    const k = size / p.canvas.width;
+    p.view.panX *= k;
+    p.view.panY *= k;
     p.canvas.width = size;
     p.canvas.height = size;
   }
