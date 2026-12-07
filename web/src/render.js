@@ -34,8 +34,9 @@ export const KIND_COLOR = {
 // Outward direction of each arm, in screen coordinates (y points down).
 // Index 0 = North (top of the screen), 1 = East, 2 = South, 3 = West.
 const ARM_ANGLE = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
+const ARM_LETTER = ['N', 'E', 'S', 'W'];
 
-const SIGNAL_COLOR = { green: '#3ddc84', yellow: '#ffd166', all_red: '#ef476f' };
+const SIGNAL_COLOR = { green: '#3ddc84', yellow: '#ffd166', red: '#ef476f' };
 
 // Vehicles waiting longer than this (seconds) get a red outline.
 const LONG_WAIT_S = 60;
@@ -44,7 +45,7 @@ const LONG_WAIT_S = 60;
  * Draw one frame of the junction.
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} snap   parsed JSON snapshot from the simulator
- * @param {object} geo    { approach_length_m, lane_width_m }
+ * @param {object} geo    { approach_length_m, lane_width_m, signal: { yellow_s, all_red_s, max_green_s } }
  * @param {object} [view] { zoom: 1 = fit, panX, panY: canvas pixels from the centre }
  */
 export function drawJunction(ctx, snap, geo, view = { zoom: 1, panX: 0, panY: 0 }) {
@@ -107,46 +108,14 @@ export function drawJunction(ctx, snap, geo, view = { zoom: 1, panX: 0, panY: 0 
   ctx.fillStyle = '#2a303c';
   ctx.fillRect(-STOP_LINE_M * scale, -STOP_LINE_M * scale, 2 * STOP_LINE_M * scale, 2 * STOP_LINE_M * scale);
 
-  // Signal lights, on the right-hand side of each arm (as seen by drivers).
-  for (let a = 0; a < 4; a++) {
-    const approachGreen = snap.green === a;
-    const colour = !approachGreen
-      ? SIGNAL_COLOR.all_red
-      : SIGNAL_COLOR[snap.phase] ?? SIGNAL_COLOR.all_red;
-    ctx.save();
-    ctx.rotate(ARM_ANGLE[a]);
-    const x = (STOP_LINE_M + 3) * scale;
-    const y = (-road / 2 - 2.5) * scale;
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(4, 1.1 * scale), 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Arm labels.
-  ctx.fillStyle = '#8a93a6';
-  ctx.font = '13px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const labelAt = [
-    [0, -(extent - 4) * scale],
-    [(extent - 4) * scale, 0],
-    [0, (extent - 4) * scale],
-    [-(extent - 4) * scale, 0],
-  ];
-  ['N', 'E', 'S', 'W'].forEach((text, a) => ctx.fillText(text, labelAt[a][0], labelAt[a][1]));
-
-  // Queue badge beside each arm, on the kerb side of its inbound lanes.
-  for (let a = 0; a < 4; a++) {
-    const approach = snap.approaches[a];
-    const [x, y] = armToScreen(a, STOP_LINE_M + 6, 2 * lw + 5, scale);
-    drawQueueBadge(ctx, x, y, approach.waiting, approach.outside);
-  }
-
   // Vehicles.
   for (const v of snap.vehicles) {
     drawVehicle(ctx, v, geo, scale);
+  }
+
+  // Signal and badge last, so a vehicle never covers a signal or a count.
+  for (let a = 0; a < 4; a++) {
+    drawApproachMarker(ctx, a, snap, geo, scale);
   }
 
   ctx.restore();
@@ -159,30 +128,72 @@ function armToScreen(a, x, y, scale) {
   return [(x * c - y * s) * scale, (x * s + y * c) * scale];
 }
 
-// A large, upright number of vehicles waiting, with the count held outside.
-// Sized in screen pixels so it stays readable at every zoom level.
-function drawQueueBadge(ctx, x, y, waiting, outside) {
-  const w = 74;
-  const h = outside ? 60 : 46;
+// What an approach's signal shows, and how long is left in that phase.
+// The core keeps `green` on the old approach through amber and all-red, so only
+// the approach named by snap.green can show anything other than red.
+function signalState(snap, a, signal) {
+  if (snap.green !== a) return { colour: SIGNAL_COLOR.red, text: 'red' };
+  const t = snap.time_in_phase;
+  if (snap.phase === 'green') {
+    // The controller may end green earlier, so this is the most it can last.
+    return { colour: SIGNAL_COLOR.green, text: `green: up to ${Math.max(0, signal.max_green_s - t).toFixed(0)} s left` };
+  }
+  if (snap.phase === 'yellow') {
+    return { colour: SIGNAL_COLOR.yellow, text: `amber: ${Math.max(0, signal.yellow_s - t).toFixed(0)} s left` };
+  }
+  return { colour: SIGNAL_COLOR.red, text: `all red: ${Math.max(0, signal.all_red_s - t).toFixed(0)} s left` };
+}
+
+// One marker per arm, at its own stop line on the kerb side the drivers see
+// (the left, in left-hand traffic): a signal lamp, and beside it a badge with
+// the arm letter, the signal state, the vehicles waiting and any held outside.
+// Sized in screen pixels, so it stays readable at every zoom level.
+function drawApproachMarker(ctx, a, snap, geo, scale) {
+  const lw = geo.lane_width_m;
+  const approach = snap.approaches[a];
+  const state = signalState(snap, a, geo.signal);
+  const [lx, ly] = armToScreen(a, STOP_LINE_M + 1.2, 2 * lw + 1.8, scale);
+
   ctx.save();
-  ctx.fillStyle = 'rgba(15, 18, 24, 0.9)';
+  ctx.fillStyle = state.colour;
+  ctx.beginPath();
+  ctx.arc(lx, ly, Math.max(4, 0.9 * scale), 0, 2 * Math.PI);
+  ctx.fill();
+
+  // Badge in the corner beside the arm: it starts at the lamp, runs outward
+  // along the arm and sits just outside the kerb, so it never covers a road.
+  const [ox, oy] = armToScreen(a, 1, 0, 1); // outward along the arm
+  const [kx, ky] = armToScreen(a, 0, 1, 1); // across the arm, to the kerb side
+  ctx.font = '11px system-ui, sans-serif';
+  const top = `${ARM_LETTER[a]} · ${state.text}`;
+  const w = Math.max(96, ctx.measureText(top).width + 16);
+  const h = approach.outside ? 60 : 44;
+  const alongExtent = Math.abs(ox) * w + Math.abs(oy) * h;
+  const kerbExtent = Math.abs(kx) * w + Math.abs(ky) * h;
+  const cx = lx + ox * (alongExtent / 2) + kx * (kerbExtent / 2 + 6);
+  const cy = ly + oy * (alongExtent / 2) + ky * (kerbExtent / 2 + 6);
+
+  ctx.fillStyle = 'rgba(15, 18, 24, 0.92)';
   ctx.strokeStyle = '#262d3a';
   ctx.lineWidth = 1;
-  roundRect(ctx, x - w / 2, y - h / 2, w, h, 8);
+  roundRect(ctx, cx - w / 2, cy - h / 2, w, h, 8);
   ctx.fill();
   ctx.stroke();
+
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.fillStyle = state.colour;
+  ctx.fillText(top, cx, cy - h / 2 + 12);
   ctx.fillStyle = '#e6e9ef';
-  ctx.font = '700 24px system-ui, sans-serif';
-  ctx.fillText(String(waiting), x, y - (outside ? 11 : 8));
+  ctx.font = '700 22px system-ui, sans-serif';
+  ctx.fillText(String(approach.waiting), cx - 14, cy + 2);
   ctx.fillStyle = '#8a93a6';
   ctx.font = '11px system-ui, sans-serif';
-  ctx.fillText('waiting', x, y + (outside ? 4 : 8));
-  if (outside) {
+  ctx.fillText('waiting', cx + 22, cy + 2);
+  if (approach.outside) {
     ctx.fillStyle = '#f2c94c';
     ctx.font = '600 11px system-ui, sans-serif';
-    ctx.fillText(`+${outside} outside`, x, y + 19);
+    ctx.fillText(`+${approach.outside} outside`, cx, cy + h / 2 - 10);
   }
   ctx.restore();
 }
