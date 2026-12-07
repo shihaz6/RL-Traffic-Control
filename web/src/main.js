@@ -81,9 +81,10 @@ function bindControls() {
 
 // Create one simulation per panel from the current controls.
 function buildPanels() {
+  const seed = seedValue();
+  if (seed === null) return showSeedError();
   for (const p of panels) p.sim.free();
   const compare = $('compare').checked;
-  const seed = seedValue();
   const scenario = $('scenario').value;
   const scale = rateScale();
   const ids = compare ? [$('ctrlA').value, $('ctrlB').value] : [$('ctrlA').value];
@@ -132,6 +133,7 @@ function applyController(index) {
 
 function resetAll() {
   const seed = seedValue();
+  if (seed === null) return showSeedError();
   for (const p of panels) {
     p.sim.reset(seed);
     p.hist = [];
@@ -172,12 +174,13 @@ function sample(p) {
   const s = p.snap;
   while (s.time + 1e-9 >= p.nextSample) {
     const queues = s.approaches.map((a) => a.queue);
+    const waiting = s.stats.waiting; // all waiting vehicles, as defined in docs/interfaces.md
     p.hist.push({
       t: p.nextSample,
       delay: s.stats.avg_delay,
       served: s.stats.served,
       queues,
-      total: queues.reduce((a, b) => a + b, 0),
+      total: waiting,
     });
     p.nextSample += 1;
   }
@@ -187,10 +190,11 @@ function sample(p) {
 function showStats(p) {
   const s = p.snap;
   const worst = Math.max(...s.approaches.map((a) => a.max_wait));
-  const queue = s.approaches.reduce((sum, a) => sum + a.queue, 0);
+  const outside = s.approaches.reduce((sum, a) => sum + a.outside, 0);
   p.statsEl.innerHTML = [
     `Time ${s.time.toFixed(0)} s · green ${APPROACH_NAMES[s.green]} (${phaseText(s.phase)}, ${s.time_in_phase.toFixed(1)} s)`,
-    `Arrived ${s.stats.arrivals} · served ${s.stats.served} · waiting now ${queue}`,
+    `Arrived ${s.stats.arrivals} · served ${s.stats.served} · waiting now ${s.stats.waiting}` +
+      (outside ? ` (${outside} outside the junction)` : ''),
     `Average delay <b>${s.stats.avg_delay.toFixed(1)} s</b> · worst wait ${worst.toFixed(0)} s`,
   ].join('<br>');
 }
@@ -217,7 +221,7 @@ function updateCharts() {
     series: panels.map((p, i) => ({ label: controllerName(p.controller), color: PANEL_COLORS[i], points: at[i].map((h) => [h.t, h.delay]) })),
   });
   drawChart($('chQueue'), {
-    title: 'Vehicles waiting (total)',
+    title: 'Vehicles waiting (incl. slow and outside)',
     series: panels.map((p, i) => ({ label: controllerName(p.controller), color: PANEL_COLORS[i], points: at[i].map((h) => [h.t, h.total]) })),
   });
   const first = panels[0];
@@ -233,8 +237,16 @@ function updateCharts() {
 
 // ----- small helpers -----------------------------------------------------------
 
+// A whole number from 0 to 4294967295, or null if the box holds anything else.
 function seedValue() {
-  return Number($('seed').value) >>> 0;
+  const raw = $('seed').value.trim();
+  const n = Number(raw);
+  if (raw === '' || !Number.isInteger(n) || n < 0 || n > 4294967295) return null;
+  return n;
+}
+
+function showSeedError() {
+  $('banner').textContent = 'Seed must be a whole number from 0 to 4294967295. The simulation was not changed.';
 }
 
 function rateScale() {
