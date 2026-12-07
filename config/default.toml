@@ -61,6 +61,28 @@ max_green_s = 60.0   # SAFETY: green must end by this, if another approach is wa
 max_wait_s = 90.0    # SAFETY: an approach waiting this long is served next
 
 # ---------------------------------------------------------------------------
+# Demand scenarios for comparing controllers. Each gives the exact arrival rate
+# per approach (vehicles per hour), in the order North, East, South, West.
+# ---------------------------------------------------------------------------
+
+[[scenario]]
+name = "light"
+rates_veh_per_hour = [150.0, 150.0, 150.0, 150.0]
+
+[[scenario]]
+name = "normal"
+rates_veh_per_hour = [300.0, 300.0, 300.0, 300.0]
+
+[[scenario]]
+name = "peak"
+rates_veh_per_hour = [650.0, 650.0, 650.0, 650.0]
+
+[[scenario]]
+name = "uneven"
+# East is the one busy approach; the others are light.
+rates_veh_per_hour = [200.0, 550.0, 200.0, 200.0]
+
+# ---------------------------------------------------------------------------
 # Vehicle presets. From a University of Moratuwa SUMO calibration paper:
 #   accel (m/s^2), decel (m/s^2), length (m), min_gap (m), max_speed_kmh.
 # width, time_headway, imperfection are PLACEHOLDERS.
