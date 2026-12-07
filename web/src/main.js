@@ -347,19 +347,23 @@ function updateCharts() {
   const at = panels.map((p) => p.hist);
   drawChart($('chDelay'), {
     title: 'Average delay (s)',
+    minTop: 10,
     series: panels.map((p, i) => ({ label: controllerName(p.controller), color: PANEL_COLORS[i], points: at[i].map((h) => [h.t, h.delay]) })),
   });
   drawChart($('chQueue'), {
     title: 'Vehicles waiting (incl. slow and outside)',
+    integers: true,
     series: panels.map((p, i) => ({ label: controllerName(p.controller), color: PANEL_COLORS[i], points: at[i].map((h) => [h.t, h.total]) })),
   });
   const first = panels[0];
   drawChart($('chApproach'), {
     title: `Queue per approach (${controllerName(first.controller)})`,
+    integers: true,
     series: APPROACH_NAMES.map((name, a) => ({ label: name, color: APPROACH_COLORS[a], points: first.hist.map((h) => [h.t, h.queues[a]]) })),
   });
   drawChart($('chServed'), {
     title: 'Vehicles served (cumulative)',
+    integers: true,
     series: panels.map((p, i) => ({ label: controllerName(p.controller), color: PANEL_COLORS[i], points: at[i].map((h) => [h.t, h.served]) })),
   });
 }
