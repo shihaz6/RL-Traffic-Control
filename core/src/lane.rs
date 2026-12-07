@@ -1,305 +1,391 @@
-//! One straight lane of road. Vehicles arrive at the start (x = 0), follow
-//! each other using IDM, and leave at the end (x = lane length).
+//! One lane of an approach. Vehicles drive along it, obey the stop line when
+//! the light says so, and leave at the end of their route (after the junction).
+//! Motorcycles and three-wheelers may also squeeze past slow traffic sideways.
 //!
-//! Convention used everywhere in this file:
-//! * `vehicles[0]` is the FRONT-most vehicle (largest x).
-//! * The leader of `vehicles[i]` is `vehicles[i - 1]`.
-//! * New vehicles are added at the back of the list (they enter at x = 0).
+//! Coordinates:
+//! * `x` = metres from the start of the approach (front bumper).
+//! * `y` = sideways offset from the lane centre (metres, positive = left).
+//! * The stop line is at `stop_s` (the approach length).
 
 use std::collections::VecDeque;
 
 use crate::config::Config;
-use crate::rng::Rng;
-use crate::vehicle::{idm_accel, Vehicle, VehicleKind, VehicleSpec};
+use crate::vehicle::{idm_accel, lateral_overlap, Movement, Vehicle, VehicleSpec};
+
+/// Below this speed (m/s) a vehicle counts as stopped.
+pub const STOPPED_SPEED: f64 = 0.5;
+
+/// What the traffic light shows to vehicles on this lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Light {
+    Green,
+    Yellow,
+    Red,
+}
+
+/// A vehicle that has arrived at the approach and is waiting for room to enter.
+#[derive(Debug, Clone, Copy)]
+pub struct Pending {
+    pub id: u32,
+    pub spec: VehicleSpec,
+    pub movement: Movement,
+    /// Position at which this vehicle's route ends.
+    pub exit_x: f64,
+    pub arrived_at: f64,
+}
+
+/// A vehicle within this many metres of the entrance counts as "close" when
+/// another one is trying to enter behind it.
+const ENTRY_LOOKAHEAD_M: f64 = 30.0;
 
 pub struct Lane {
-    length: f64,
+    stop_s: f64,
+    width: f64,
     dt: f64,
-    /// Chance that a vehicle arrives in one step (see `step` for why).
-    arrival_chance_per_step: f64,
-    /// (vehicle type, weight) pairs from the config's demand mix.
-    mix: Vec<(VehicleKind, f64)>,
-    /// Settings for every vehicle type, from the config.
-    specs: Vec<VehicleSpec>,
-    /// Vehicles on the lane, front-most first.
+    lateral_speed: f64,
+    filter_speed: f64,
+    filter_range: f64,
     vehicles: Vec<Vehicle>,
-    /// Vehicles that have arrived but cannot enter yet (no room at the start).
-    waiting: VecDeque<VehicleKind>,
-    next_id: u32,
-    rng: Rng,
-    time: f64,
-    /// Total vehicles that have arrived (waiting or entered).
-    arrivals: u32,
-    /// Total vehicles that have left at the far end.
-    exited: u32,
+    waiting: VecDeque<Pending>,
 }
 
 impl Lane {
-    /// Build an empty lane from the config. The seed in the config fixes
-    /// every random choice the lane makes.
+    /// An empty lane with the geometry and filtering rules from the config.
     pub fn new(config: &Config) -> Lane {
-        let mix: Vec<(VehicleKind, f64)> = config
-            .demand
-            .mix
-            .iter()
-            .map(|m| (m.kind, m.weight))
-            .collect();
-        assert!(!mix.is_empty(), "demand mix must not be empty");
-        // Every type in the mix needs a preset, otherwise we cannot drive it.
-        for (kind, _) in &mix {
-            assert!(
-                config.vehicle.iter().any(|s| s.kind == *kind),
-                "no preset for {kind:?}"
-            );
-        }
-
         Lane {
-            length: config.sim.lane_length_m,
+            stop_s: config.junction.approach_length_m,
+            width: config.junction.lane_width_m,
             dt: config.sim.dt,
-            // rate per hour -> rate per second -> chance per step.
-            arrival_chance_per_step: config.demand.rate_veh_per_hour / 3600.0 * config.sim.dt,
-            mix,
-            specs: config.vehicle.clone(),
+            lateral_speed: config.junction.lateral_speed_mps,
+            filter_speed: config.junction.filter_speed_kmh / 3.6,
+            filter_range: config.junction.filter_range_m,
             vehicles: Vec::new(),
             waiting: VecDeque::new(),
-            next_id: 0,
-            rng: Rng::new(config.sim.seed),
-            time: 0.0,
-            arrivals: 0,
-            exited: 0,
         }
     }
 
-    /// Advance the lane by one time step (`dt` seconds).
-    pub fn step(&mut self) {
-        // 1. Arrivals. At ~1200 veh/h and 0.1 s steps, the chance of one
-        //    arrival in a step is about 3%. Checking "random < chance" each
-        //    step gives the same kind of random arrivals as a Poisson process.
-        if self.rng.next_f64() < self.arrival_chance_per_step {
-            let kind = self.pick_kind();
-            self.waiting.push_back(kind);
-            self.arrivals += 1;
+    /// Queue a vehicle that wants to enter at the start of the lane.
+    pub fn push_pending(&mut self, pending: Pending) {
+        self.waiting.push_back(pending);
+    }
+
+    /// Put a vehicle on the lane directly. Used by tests and scenario set-up.
+    pub fn insert(&mut self, vehicle: Vehicle) {
+        self.vehicles.push(vehicle);
+    }
+
+    /// Advance the lane by one time step. Returns the vehicles that left.
+    pub fn step(&mut self, light: Light) -> Vec<Vehicle> {
+        let n = self.vehicles.len();
+
+        // 1. Decide accelerations, and who wants to filter sideways.
+        let mut accel = Vec::with_capacity(n);
+        let mut wants_side = Vec::with_capacity(n);
+        for i in 0..n {
+            let me = self.vehicles[i];
+            let real = self.nearest_ahead(i);
+            // The stop line acts like a stopped vehicle, if the light asks for it.
+            let stop = self.stop_line_gap(&me, light).map(|gap| (gap, 0.0));
+            let real_leader = real.map(|(j, gap)| (gap, self.vehicles[j].v));
+            // Whichever is closer is the one we react to.
+            let leader = match (real_leader, stop) {
+                (Some(r), Some(s)) => Some(if r.0 <= s.0 { r } else { s }),
+                (r, s) => r.or(s),
+            };
+            accel.push(idm_accel(&me.spec, me.v, leader));
+            wants_side.push(self.wants_to_filter(&me, real));
         }
 
-        // 2. Driving. Work out every vehicle's acceleration from the gap to
-        //    the vehicle in front, BEFORE moving anything, so the order of
-        //    the loop below does not matter.
-        let accels: Vec<f64> = (0..self.vehicles.len())
-            .map(|i| {
-                let me = &self.vehicles[i];
-                let leader = if i == 0 {
-                    None
-                } else {
-                    let front = &self.vehicles[i - 1];
-                    // gap = leader's rear bumper - my front bumper
-                    Some((front.rear() - me.x, front.v))
-                };
-                idm_accel(&me.spec, me.v, leader)
-            })
-            .collect();
-
-        // Move everyone. Speed is updated first, then position, which is a
-        // stable way to step physics (semi-implicit Euler). Speed never goes
-        // below zero: cars do not reverse.
-        for (vehicle, accel) in self.vehicles.iter_mut().zip(accels) {
-            let new_v = (vehicle.v + accel * self.dt).max(0.0);
+        // 2. Move forward (speed first, then position: a stable way to step physics).
+        for (vehicle, a) in self.vehicles.iter_mut().zip(accel) {
+            let new_v = (vehicle.v + a * self.dt).max(0.0);
             vehicle.x += new_v * self.dt;
             vehicle.v = new_v;
-        }
-
-        // 3. Exits. Vehicles whose front has passed the end are removed.
-        let before = self.vehicles.len();
-        self.vehicles.retain(|v| v.x < self.length);
-        self.exited += (before - self.vehicles.len()) as u32;
-
-        // 4. Entry. Let the first waiting vehicle in, if the back of the
-        //    lane has room for it.
-        if let Some(&kind) = self.waiting.front() {
-            let spec = self.spec_for(kind);
-            let room = match self.vehicles.last() {
-                None => true,
-                // The gap between the entering front bumper (at x = 0) and
-                // the rear bumper of the last vehicle must be at least min_gap.
-                Some(last) => last.rear() >= spec.min_gap,
+            vehicle.stopped_for = if new_v < STOPPED_SPEED {
+                vehicle.stopped_for + self.dt
+            } else {
+                0.0
             };
-            if room {
-                // Enter no faster than the vehicle in front of us.
-                let v = match self.vehicles.last() {
-                    None => spec.desired_speed(),
-                    Some(last) => spec.desired_speed().min(last.v),
-                };
-                let id = self.next_id;
-                self.next_id += 1;
-                self.vehicles.push(Vehicle { id, spec, x: 0.0, v });
-                self.waiting.pop_front();
-            }
         }
 
-        self.time += self.dt;
+        // 3. Sideways moves for filtering. Each move is only made if it does
+        //    not overlap anything, so filtering can never create a collision.
+        for i in 0..n {
+            self.move_sideways(i, wants_side[i]);
+        }
+
+        // 4. Vehicles whose route has ended leave.
+        let (done, rest): (Vec<Vehicle>, Vec<Vehicle>) =
+            self.vehicles.drain(..).partition(|v| v.x >= v.exit_x);
+        self.vehicles = rest;
+
+        // 5. Let the first waiting vehicle in, if there is room.
+        self.try_enter();
+
+        done
     }
 
-    /// Place a vehicle on the lane directly. Used by tests and later by
-    /// scenario set-up. Keeps the front-most-first order.
-    pub fn add_vehicle(&mut self, kind: VehicleKind, x: f64, v: f64) {
-        let spec = self.spec_for(kind);
-        let id = self.next_id;
-        self.next_id += 1;
-        let position = self
-            .vehicles
-            .iter()
-            .position(|other| other.x < x)
-            .unwrap_or(self.vehicles.len());
-        self.vehicles.insert(position, Vehicle { id, spec, x, v });
-    }
+    // ----- read-only access for tests, sensor and output ---------------------
 
-    /// Smallest empty space between any two neighbouring vehicles, in metres.
-    /// A value below 0 would mean two vehicles overlap. `None` if fewer than
-    /// two vehicles are on the lane.
-    pub fn min_bumper_gap(&self) -> Option<f64> {
-        self.vehicles
-            .windows(2)
-            .map(|pair| pair[0].rear() - pair[1].x)
-            .reduce(f64::min)
-    }
-
-    /// Vehicles currently on the lane, front-most first.
     pub fn vehicles(&self) -> &[Vehicle] {
         &self.vehicles
     }
 
-    /// Simulated time in seconds.
-    pub fn time(&self) -> f64 {
-        self.time
+    pub fn pending(&self) -> &VecDeque<Pending> {
+        &self.waiting
     }
 
-    /// Lane length in metres.
-    pub fn length(&self) -> f64 {
-        self.length
+    /// Position of the stop line, metres from the start of the approach.
+    pub fn stop_s(&self) -> f64 {
+        self.stop_s
     }
 
-    /// Total arrivals so far.
-    pub fn arrivals(&self) -> u32 {
-        self.arrivals
-    }
-
-    /// Total vehicles that have left the lane.
-    pub fn exited(&self) -> u32 {
-        self.exited
-    }
-
-    /// Vehicles waiting outside the lane for room to enter.
-    pub fn waiting_count(&self) -> usize {
-        self.waiting.len()
-    }
-
-    // ----- private helpers -------------------------------------------------
-
-    /// Pick a vehicle type at random, using the demand mix weights.
-    fn pick_kind(&mut self) -> VehicleKind {
-        let total: f64 = self.mix.iter().map(|(_, w)| w).sum();
-        let mut roll = self.rng.next_f64() * total;
-        for (kind, weight) in &self.mix {
-            if roll < *weight {
-                return *kind;
+    /// Returns the ids of two vehicles that overlap (both sideways and along
+    /// the lane), or `None` if no two vehicles overlap. This is the core
+    /// "no collisions" check.
+    pub fn find_overlap(&self) -> Option<(u32, u32)> {
+        for (i, a) in self.vehicles.iter().enumerate() {
+            for b in &self.vehicles[i + 1..] {
+                let along = a.rear() < b.x && b.rear() < a.x;
+                if along && a.side_by_side_with(b) {
+                    return Some((a.id, b.id));
+                }
             }
-            roll -= weight;
         }
-        // Only reached through rounding error; use the last type.
-        self.mix.last().expect("mix is not empty").0
+        None
     }
 
-    fn spec_for(&self, kind: VehicleKind) -> VehicleSpec {
-        *self
-            .specs
+    // ----- private helpers ----------------------------------------------------
+
+    /// The nearest vehicle ahead of vehicle `i` that sits side by side with it.
+    /// Returns its index and the gap (rear of leader minus front of `i`).
+    fn nearest_ahead(&self, i: usize) -> Option<(usize, f64)> {
+        let me = &self.vehicles[i];
+        let mut best: Option<(usize, f64)> = None;
+        for (j, other) in self.vehicles.iter().enumerate() {
+            if j == i || other.x <= me.x || !me.side_by_side_with(other) {
+                continue;
+            }
+            let gap = other.rear() - me.x;
+            if best.map_or(true, |(_, g)| gap < g) {
+                best = Some((j, gap));
+            }
+        }
+        best
+    }
+
+    /// Gap to the stop line if this vehicle must stop for the light, else `None`.
+    fn stop_line_gap(&self, vehicle: &Vehicle, light: Light) -> Option<f64> {
+        if vehicle.x >= self.stop_s {
+            return None; // already past the stop line, committed to the junction
+        }
+        let must_stop = match light {
+            Light::Green => false,
+            Light::Red => true,
+            // Amber: stop only if we can do so comfortably. Otherwise go through.
+            Light::Yellow => {
+                let distance = self.stop_s - vehicle.x;
+                distance >= vehicle.v * vehicle.v / (2.0 * vehicle.spec.decel)
+            }
+        };
+        if must_stop {
+            Some(self.stop_s - vehicle.x)
+        } else {
+            None
+        }
+    }
+
+    /// A motorcycle or three-wheeler wants to filter if it is slow, the vehicle
+    /// directly ahead is a slow car-like vehicle, and that vehicle is close.
+    fn wants_to_filter(&self, me: &Vehicle, real: Option<(usize, f64)>) -> bool {
+        match real {
+            Some((j, gap)) => {
+                let leader = &self.vehicles[j];
+                me.spec.filters
+                    && me.v < self.filter_speed
+                    && gap < self.filter_range
+                    && !leader.spec.filters
+                    && leader.v < self.filter_speed
+            }
+            None => false,
+        }
+    }
+
+    /// Move vehicle `i` sideways towards the filtering spot (or back to the
+    /// centre), one small step at a time, only if the new spot is free.
+    fn move_sideways(&mut self, i: usize, wants_side: bool) {
+        let me = self.vehicles[i];
+        // The furthest sideways offset that keeps the vehicle inside the lane.
+        let room = self.width / 2.0 - me.spec.width / 2.0;
+        let target = if wants_side {
+            // Prefer the side we are already on.
+            let (first, second) = if me.y < 0.0 { (-room, room) } else { (room, -room) };
+            if self.is_clear_at(i, first) {
+                first
+            } else if self.is_clear_at(i, second) {
+                second
+            } else {
+                me.y
+            }
+        } else {
+            0.0
+        };
+
+        let max_step = self.lateral_speed * self.dt;
+        let new_y = me.y + (target - me.y).clamp(-max_step, max_step);
+        if new_y != me.y && self.is_clear_at(i, new_y) {
+            self.vehicles[i].y = new_y;
+        }
+    }
+
+    /// True if vehicle `i` placed at sideways offset `y` would overlap no other vehicle.
+    fn is_clear_at(&self, i: usize, y: f64) -> bool {
+        let me = &self.vehicles[i];
+        self.vehicles.iter().enumerate().all(|(j, other)| {
+            if j == i {
+                return true;
+            }
+            let along = other.rear() < me.x && me.rear() < other.x;
+            !(along && lateral_overlap(y, me.spec.width, other.y, other.spec.width))
+        })
+    }
+
+    /// Enter the first waiting vehicle at x = 0, if there is room for it.
+    fn try_enter(&mut self) {
+        let Some(p) = self.waiting.front().copied() else {
+            return;
+        };
+        // Room: no vehicle sitting in the entrance area is too close behind.
+        let blocked = self.vehicles.iter().any(|o| {
+            lateral_overlap(0.0, p.spec.width, o.y, o.spec.width) && o.rear() < p.spec.min_gap
+        });
+        if blocked {
+            return;
+        }
+        // Enter no faster than the nearest vehicle that is close to the entrance.
+        let desired = p.spec.desired_speed();
+        let nearest = self
+            .vehicles
             .iter()
-            .find(|s| s.kind == kind)
-            .expect("preset checked in Lane::new")
+            .filter(|o| lateral_overlap(0.0, p.spec.width, o.y, o.spec.width))
+            .min_by(|a, b| a.x.total_cmp(&b.x));
+        let v = match nearest {
+            Some(o) if o.rear() < ENTRY_LOOKAHEAD_M => desired.min(o.v),
+            _ => desired,
+        };
+        self.waiting.pop_front();
+        self.vehicles.push(Vehicle {
+            id: p.id,
+            spec: p.spec,
+            movement: p.movement,
+            x: 0.0,
+            y: 0.0,
+            v,
+            exit_x: p.exit_x,
+            arrived_at: p.arrived_at,
+            stopped_for: 0.0,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vehicle::VehicleKind;
 
-    /// Config with no random arrivals, so tests control the traffic exactly.
-    fn quiet_config() -> Config {
-        let mut config = Config::default_config();
-        config.demand.rate_veh_per_hour = 0.0;
-        config
+    fn config() -> Config {
+        Config::default_config()
+    }
+
+    /// A vehicle of the given type on a lane that never ends (exit far away).
+    fn vehicle(config: &Config, id: u32, kind: VehicleKind, x: f64, v: f64) -> Vehicle {
+        let spec = *config.vehicle.iter().find(|s| s.kind == kind).unwrap();
+        Vehicle {
+            id,
+            spec,
+            movement: Movement::Straight,
+            x,
+            y: 0.0,
+            v,
+            exit_x: 1.0e9,
+            arrived_at: 0.0,
+            stopped_for: 0.0,
+        }
     }
 
     #[test]
-    fn fast_follower_slows_down_and_follows_leader_without_overlap() {
-        // Long lane so neither vehicle reaches the end during the 120 s test
-        // (the leader covers roughly 1,500 m in that time).
-        let mut config = quiet_config();
-        config.sim.lane_length_m = 3000.0;
-        let mut lane = Lane::new(&config);
-        lane.add_vehicle(VehicleKind::Car, 150.0, 8.0); // slow leader
-        lane.add_vehicle(VehicleKind::Car, 140.0, 15.0); // fast follower, 6 m behind
-
+    fn follower_stays_behind_leader_and_matches_its_speed() {
+        let cfg = config();
+        let mut lane = Lane::new(&cfg);
+        lane.insert(vehicle(&cfg, 1, VehicleKind::Car, 150.0, 8.0)); // slow leader
+        lane.insert(vehicle(&cfg, 2, VehicleKind::Car, 140.0, 15.0)); // fast follower
         for _ in 0..1200 {
-            // 120 s of simulated time
-            lane.step();
-            let gap = lane.min_bumper_gap().expect("two vehicles on the lane");
-            assert!(gap >= 0.0, "overlap at t={:.1}: gap {gap}", lane.time());
+            // 120 s, green light
+            lane.step(Light::Green);
+            assert!(lane.find_overlap().is_none(), "overlap at t={}", lane.vehicles()[0].x);
         }
-
-        let leader = lane.vehicles()[0];
-        let follower = lane.vehicles()[1];
-        // After 2 minutes the follower should be moving with the leader.
-        assert!(
-            (follower.v - leader.v).abs() < 0.5,
-            "speeds should match: follower {} vs leader {}",
-            follower.v,
-            leader.v
-        );
-        assert!(leader.rear() > follower.x, "follower must stay behind leader");
+        let leader = lane.vehicles().iter().find(|v| v.id == 1).unwrap();
+        let follower = lane.vehicles().iter().find(|v| v.id == 2).unwrap();
+        assert!((follower.v - leader.v).abs() < 0.5, "speeds should match");
+        assert!(leader.rear() > follower.x, "follower stays behind");
     }
 
     #[test]
-    fn one_hour_run_never_overlaps_and_no_vehicle_is_lost() {
-        let mut lane = Lane::new(&Config::default_config());
-        let steps = (3600.0 / 0.1) as usize;
-        for _ in 0..steps {
-            lane.step();
-            if let Some(gap) = lane.min_bumper_gap() {
-                assert!(gap >= 0.0, "overlap at t={:.1}: gap {gap}", lane.time());
+    fn red_light_stops_a_car_before_the_stop_line() {
+        let cfg = config();
+        let stop = cfg.junction.approach_length_m;
+        let mut lane = Lane::new(&cfg);
+        lane.insert(vehicle(&cfg, 1, VehicleKind::Car, 60.0, 13.9));
+        for _ in 0..300 {
+            lane.step(Light::Red);
+            assert!(lane.vehicles()[0].x < stop, "car crossed a red light");
+        }
+        let car = lane.vehicles()[0];
+        assert!(car.v < 0.1, "car should be stopped, v = {}", car.v);
+    }
+
+    #[test]
+    fn amber_lets_through_a_car_that_cannot_stop_and_stops_one_that_can() {
+        let cfg = config();
+        let stop = cfg.junction.approach_length_m;
+
+        // 1 m from the line at 15 m/s: cannot stop comfortably, goes through.
+        let mut lane = Lane::new(&cfg);
+        lane.insert(vehicle(&cfg, 1, VehicleKind::Car, stop - 1.0, 15.0));
+        for _ in 0..30 {
+            lane.step(Light::Yellow);
+        }
+        assert!(lane.vehicles()[0].x > stop, "should have gone through on amber");
+
+        // 60 m away at 15 m/s: can stop comfortably, stops.
+        let mut lane = Lane::new(&cfg);
+        lane.insert(vehicle(&cfg, 2, VehicleKind::Car, stop - 60.0, 15.0));
+        for _ in 0..300 {
+            lane.step(Light::Yellow);
+        }
+        assert!(lane.vehicles()[0].x < stop, "should have stopped on amber");
+    }
+
+    #[test]
+    fn motorcycle_filters_past_a_stopped_car_to_the_front_of_the_queue() {
+        let cfg = config();
+        let stop = cfg.junction.approach_length_m;
+        let mut lane = Lane::new(&cfg);
+        lane.insert(vehicle(&cfg, 1, VehicleKind::Car, stop - 5.0, 0.0)); // stopped at red
+        lane.insert(vehicle(&cfg, 2, VehicleKind::Motorcycle, stop - 15.0, 2.0));
+
+        let mut sidestepped = false;
+        for _ in 0..600 {
+            // 60 s at red
+            lane.step(Light::Red);
+            assert!(lane.find_overlap().is_none(), "collision while filtering");
+            if lane.vehicles().iter().any(|v| v.id == 2 && v.y.abs() > 0.0) {
+                sidestepped = true;
             }
-            // Every arrival is either on the lane, has left, or is waiting.
-            let accounted = lane.vehicles().len() + lane.exited() as usize + lane.waiting_count();
-            assert_eq!(lane.arrivals() as usize, accounted);
         }
-        assert!(lane.exited() > 0, "some vehicles should have finished");
-    }
-
-    #[test]
-    fn same_seed_gives_identical_runs() {
-        let config = Config::default_config();
-        let mut a = Lane::new(&config);
-        let mut b = Lane::new(&config);
-        for _ in 0..2000 {
-            a.step();
-            b.step();
-        }
-        let snapshot = |lane: &Lane| -> Vec<(u32, f64, f64)> {
-            lane.vehicles().iter().map(|v| (v.id, v.x, v.v)).collect()
-        };
-        assert_eq!(snapshot(&a), snapshot(&b));
-        assert!(!a.vehicles().is_empty(), "test should have vehicles to compare");
-    }
-
-    #[test]
-    fn different_seed_gives_a_different_run() {
-        let mut config_b = Config::default_config();
-        config_b.sim.seed = 999;
-        let mut a = Lane::new(&Config::default_config());
-        let mut b = Lane::new(&config_b);
-        for _ in 0..2000 {
-            a.step();
-            b.step();
-        }
-        let positions = |lane: &Lane| -> Vec<f64> { lane.vehicles().iter().map(|v| v.x).collect() };
-        assert_ne!(positions(&a), positions(&b));
+        assert!(sidestepped, "motorcycle should have moved sideways");
+        let car = *lane.vehicles().iter().find(|v| v.id == 1).unwrap();
+        let moto = *lane.vehicles().iter().find(|v| v.id == 2).unwrap();
+        assert!(moto.x > car.x - 0.5, "motorcycle should be level with the car");
     }
 }
