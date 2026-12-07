@@ -104,6 +104,10 @@ class TrafficEnv(gym.Env):
             "true": true,
             "phase": state["phase"],
         }
+        if truncated:
+            # The same episode summary the baseline controllers get (run_episode):
+            # avg_delay_s, avg_queue, worst_wait_s, served, arrived. See docs/interfaces.md.
+            info["episode"] = self.sim.summary()
         return self._obs(state), float(reward), False, truncated, info
 
     def close(self):
