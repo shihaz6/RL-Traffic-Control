@@ -35,6 +35,19 @@ impl ControllerKind {
         }
     }
 
+    /// The identifier the bindings use ("fixed", "max_pressure").
+    pub fn id(self) -> &'static str {
+        match self {
+            ControllerKind::FixedTimer => "fixed",
+            ControllerKind::MaxPressure => "max_pressure",
+        }
+    }
+
+    /// The controller with this identifier, if there is one.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
     /// A fresh controller of this kind.
     pub fn build(self) -> Box<dyn Controller> {
         match self {
@@ -53,35 +66,89 @@ pub struct RunMetrics {
     pub served: u32,
 }
 
-/// Run `kind` on `scenario` for one simulated hour with the given seed.
-/// The same inputs always give the same metrics.
-pub fn run_hour(config: &Config, kind: ControllerKind, scenario: &ScenarioConfig, seed: u64) -> RunMetrics {
-    let mut config = config.clone();
-    config.sim.seed = seed;
-    let mut junction = Junction::new(&config);
-    junction.set_demand(scenario.rates_veh_per_hour);
-    let mut controller = kind.build();
+/// The summary of one episode. The results table, the Python bridge and PPO runs
+/// all use this one definition (see `EpisodeAccumulator`):
+/// * `avg_delay_s`: `Stats::average_delay_s` at the end of the episode;
+/// * `avg_queue`: the sensor queue (approaches plus outside, both lanes), summed
+///   over the four approaches and averaged over every simulation step;
+/// * `worst_wait_s`: the largest sensor `max_wait_s` of any approach, at any step;
+/// * `served`: vehicles that have crossed the stop line (`Stats::served`);
+/// * `arrived`: vehicles that have arrived at the junction (`Stats::arrivals`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EpisodeSummary {
+    pub avg_delay_s: f64,
+    pub avg_queue: f64,
+    pub worst_wait_s: f64,
+    pub served: u32,
+    pub arrived: u32,
+}
 
-    let steps = (HOUR_S / config.sim.dt).round() as usize;
-    let mut queue_sum = 0.0;
-    let mut worst_wait = 0.0f64;
-    for _ in 0..steps {
-        junction.step(controller.as_mut());
+/// Collects the per-step numbers of one episode. Call `record` after every
+/// simulation step, then `summary` at the end.
+#[derive(Debug, Clone, Default)]
+pub struct EpisodeAccumulator {
+    steps: usize,
+    queue_sum: f64,
+    worst_wait_s: f64,
+}
+
+impl EpisodeAccumulator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record the junction after one simulation step.
+    pub fn record(&mut self, junction: &Junction) {
         let obs = junction.observe();
         let mut queue = 0;
         for approach in obs.approaches {
             queue += approach.queue;
-            worst_wait = worst_wait.max(approach.max_wait_s);
+            self.worst_wait_s = self.worst_wait_s.max(approach.max_wait_s);
         }
-        queue_sum += queue as f64;
+        self.queue_sum += queue as f64;
+        self.steps += 1;
     }
 
-    let stats = junction.stats();
+    /// The summary of everything recorded so far.
+    pub fn summary(&self, junction: &Junction) -> EpisodeSummary {
+        let stats = junction.stats();
+        EpisodeSummary {
+            avg_delay_s: stats.average_delay_s(),
+            avg_queue: if self.steps == 0 { 0.0 } else { self.queue_sum / self.steps as f64 },
+            worst_wait_s: self.worst_wait_s,
+            served: stats.served,
+            arrived: stats.arrivals,
+        }
+    }
+}
+
+/// Run `kind` with arrival rates `rates` (vehicles per hour per approach) for one
+/// simulated hour with the given seed. The same inputs always give the same summary.
+pub fn run_episode(config: &Config, kind: ControllerKind, rates: [f64; 4], seed: u64) -> EpisodeSummary {
+    let mut config = config.clone();
+    config.sim.seed = seed;
+    let mut junction = Junction::new(&config);
+    junction.set_demand(rates);
+    let mut controller = kind.build();
+
+    let steps = (HOUR_S / config.sim.dt).round() as usize;
+    let mut acc = EpisodeAccumulator::new();
+    for _ in 0..steps {
+        junction.step(controller.as_mut());
+        acc.record(&junction);
+    }
+    acc.summary(&junction)
+}
+
+/// Run `kind` on `scenario` for one simulated hour with the given seed.
+/// The same inputs always give the same metrics.
+pub fn run_hour(config: &Config, kind: ControllerKind, scenario: &ScenarioConfig, seed: u64) -> RunMetrics {
+    let s = run_episode(config, kind, scenario.rates_veh_per_hour, seed);
     RunMetrics {
-        avg_delay_s: stats.average_delay_s(),
-        avg_queue: queue_sum / steps as f64,
-        worst_wait_s: worst_wait,
-        served: stats.served,
+        avg_delay_s: s.avg_delay_s,
+        avg_queue: s.avg_queue,
+        worst_wait_s: s.worst_wait_s,
+        served: s.served,
     }
 }
 
@@ -105,6 +172,36 @@ mod tests {
         let (mean, sd) = mean_and_spread(&[1.0, 2.0, 3.0]);
         assert!((mean - 2.0).abs() < 1e-12);
         assert!((sd - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn controller_ids_round_trip() {
+        for kind in ControllerKind::ALL {
+            assert_eq!(ControllerKind::from_id(kind.id()), Some(kind));
+        }
+        assert_eq!(ControllerKind::from_id("unknown"), None);
+    }
+
+    #[test]
+    fn run_episode_and_run_hour_agree() {
+        let config = Config::default_config();
+        let scenario = &config.scenario[2]; // peak
+        let hour = run_hour(&config, ControllerKind::MaxPressure, scenario, 3);
+        let episode = run_episode(&config, ControllerKind::MaxPressure, scenario.rates_veh_per_hour, 3);
+        assert_eq!(hour.avg_delay_s, episode.avg_delay_s);
+        assert_eq!(hour.avg_queue, episode.avg_queue);
+        assert_eq!(hour.worst_wait_s, episode.worst_wait_s);
+        assert_eq!(hour.served, episode.served);
+        assert!(episode.arrived >= episode.served);
+    }
+
+    #[test]
+    fn an_empty_accumulator_gives_zero_queue() {
+        let config = Config::default_config();
+        let junction = Junction::new(&config);
+        let summary = EpisodeAccumulator::new().summary(&junction);
+        assert_eq!(summary.avg_queue, 0.0);
+        assert_eq!(summary.arrived, 0);
     }
 
     #[test]

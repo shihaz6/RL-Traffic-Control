@@ -14,6 +14,7 @@ use pyo3::types::PyDict;
 
 use traffic_core::config::Config;
 use traffic_core::controller::{Action, Controller};
+use traffic_core::experiment::{self, ControllerKind, EpisodeAccumulator, EpisodeSummary};
 use traffic_core::junction::Junction;
 use traffic_core::sensor::Observation;
 use traffic_core::signal::{Approach, Phase};
@@ -39,6 +40,8 @@ fn phase_name(phase: Phase) -> &'static str {
     }
 }
 
+/// One simulated episode, driven from Python: `reset`, then `decide` once per
+/// decision. `summary()` gives the episode summary at any point.
 #[pyclass]
 pub struct Simulator {
     /// Simulation step, seconds (from config/default.toml, `[sim] dt`).
@@ -46,6 +49,8 @@ pub struct Simulator {
     /// Simulation steps per decision.
     substeps: usize,
     junction: Option<Junction>,
+    /// Per-step numbers for the episode summary, recorded at every simulation step.
+    acc: EpisodeAccumulator,
 }
 
 #[pymethods]
@@ -58,7 +63,19 @@ impl Simulator {
             dt: config.sim.dt,
             substeps,
             junction: None,
+            acc: EpisodeAccumulator::new(),
         })
+    }
+
+    /// The episode summary so far: `avg_delay_s`, `avg_queue`, `worst_wait_s`,
+    /// `served`, `arrived`. Same definitions as the results table (see
+    /// `traffic_core::experiment::EpisodeSummary`). Call after `reset()`.
+    fn summary<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let junction = self
+            .junction
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err("call reset() first"))?;
+        summary_dict(py, &self.acc.summary(junction))
     }
 
     /// Start a new episode from the named scenario, with arrival rates multiplied by
@@ -85,6 +102,7 @@ impl Simulator {
         let mut junction = Junction::new(&config);
         junction.set_demand(rates.map(|r| r * demand_scale));
         self.junction = Some(junction);
+        self.acc = EpisodeAccumulator::new();
         state_dict(py, self.junction.as_ref().unwrap(), false, 0.0)
     }
 
@@ -98,6 +116,7 @@ impl Simulator {
         let approach = Approach::ALL[action as usize];
         let dt = self.dt;
         let substeps = self.substeps;
+        let acc = &mut self.acc;
         let junction = self
             .junction
             .as_mut()
@@ -109,6 +128,7 @@ impl Simulator {
         for _ in 0..substeps {
             let before = junction.signal().phase();
             junction.step(&mut controller);
+            acc.record(junction);
             let after = junction.signal().phase();
             if before == Phase::Green && after == Phase::Yellow {
                 switched = true;
@@ -165,9 +185,70 @@ fn state_dict<'py>(
     Ok(dict)
 }
 
+/// The episode summary as a dict. Fields are documented in
+/// `traffic_core::experiment::EpisodeSummary` and in docs/interfaces.md.
+fn summary_dict<'py>(py: Python<'py>, s: &EpisodeSummary) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("avg_delay_s", s.avg_delay_s)?;
+    dict.set_item("avg_queue", s.avg_queue)?;
+    dict.set_item("worst_wait_s", s.worst_wait_s)?;
+    dict.set_item("served", s.served)?;
+    dict.set_item("arrived", s.arrived)?;
+    Ok(dict)
+}
+
+/// Run a whole hour with a named controller ("fixed" or "max_pressure") on a named
+/// scenario, with the same code as the results table. Returns the episode summary.
+#[pyfunction]
+#[pyo3(signature = (controller, scenario, seed, demand_scale = 1.0))]
+fn run_episode<'py>(
+    py: Python<'py>,
+    controller: &str,
+    scenario: &str,
+    seed: u64,
+    demand_scale: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let kind = ControllerKind::from_id(controller).ok_or_else(|| {
+        PyValueError::new_err(format!("unknown controller '{controller}' (use 'fixed' or 'max_pressure')"))
+    })?;
+    if !(demand_scale.is_finite() && demand_scale > 0.0) {
+        return Err(PyValueError::new_err("demand_scale must be a positive number"));
+    }
+    let config = Config::default_config();
+    let rates = config
+        .scenario
+        .iter()
+        .find(|s| s.name == scenario)
+        .map(|s| s.rates_veh_per_hour)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown scenario '{scenario}'")))?;
+    let summary = experiment::run_episode(&config, kind, rates.map(|r| r * demand_scale), seed);
+    summary_dict(py, &summary)
+}
+
+/// Version of the observation the policy sees (14 values, docs/interfaces.md).
+/// Changing the observation means a new version, and retraining.
+const OBSERVATION_CONTRACT: &str = "14-value-v1";
+
+/// What engine this module is: the git commit it was built from, whether the tree
+/// had uncommitted changes, a SHA-256 of config/default.toml, and the observation
+/// contract. Store this with every result file. Filled in by build.rs.
+#[pyfunction]
+fn engine_info<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("git_commit", env!("TRAFFIC_PY_GIT_COMMIT"))?;
+    dict.set_item("git_dirty", env!("TRAFFIC_PY_GIT_DIRTY") == "true")?;
+    dict.set_item("config_sha256", env!("TRAFFIC_PY_CONFIG_SHA256"))?;
+    dict.set_item("observation_contract", OBSERVATION_CONTRACT)?;
+    dict.set_item("package_version", env!("CARGO_PKG_VERSION"))?;
+    dict.set_item("decision_s", DECISION_S)?;
+    Ok(dict)
+}
+
 #[pymodule]
 fn traffic_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Simulator>()?;
+    m.add_function(wrap_pyfunction!(run_episode, m)?)?;
+    m.add_function(wrap_pyfunction!(engine_info, m)?)?;
     m.add("DECISION_S", DECISION_S)?;
     Ok(())
 }
