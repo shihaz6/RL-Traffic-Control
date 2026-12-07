@@ -164,7 +164,9 @@ fn queues_build_under_overload_and_clear_when_demand_stops() {
         max_normal = max_normal.max(queue_on(&junction, Approach::East));
     }
     println!("normal demand: largest East queue {max_normal} vehicles");
-    assert!(max_normal < 10, "queue should stay short at normal demand, got {max_normal}");
+    // A ~105 s red at 300 veh/h brings about 9 arrivals on average, so a peak
+    // of 15 is still "short" (overload reached 114 in the same test).
+    assert!(max_normal < 15, "queue should stay short at normal demand, got {max_normal}");
 
     // East overloaded (1500 veh/h) for 10 minutes: its queue must grow.
     junction.set_demand([300.0, 1500.0, 300.0, 300.0]);
