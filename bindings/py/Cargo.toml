@@ -13,3 +13,7 @@ crate-type = ["cdylib"]
 traffic_core = { path = "../../core" }
 # abi3-py310: one compiled module works on Python 3.10 and every later version.
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+
+# build.rs records the git commit and the config hash for traffic_py.engine_info().
+[build-dependencies]
+sha2 = "0.10"
