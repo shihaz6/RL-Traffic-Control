@@ -141,8 +141,8 @@ fn queue_discharging_from_red_releases_at_a_plausible_rate() {
 
     // Real-world saturation flow is about 1,800 veh/h per lane. Accept a band around it.
     assert!(
-        (1500.0..=2100.0).contains(&flow_per_hour),
-        "discharge {flow_per_hour:.0} veh/h is outside the plausible 1500-2100 band"
+        (1600.0..=2000.0).contains(&flow_per_hour),
+        "discharge {flow_per_hour:.0} veh/h is outside the plausible 1600-2000 band"
     );
 }
 
