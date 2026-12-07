@@ -22,7 +22,7 @@ fn main() {
     println!();
     println!(
         "{:>6}  {:<5}  {:<6}  {:<21}  {:<26}",
-        "time", "green", "phase", "queue N  E  S  W", "longest wait s  N   E   S   W"
+        "time", "green", "phase", "queue    N   E   S   W", "longest wait s  N   E   S   W"
     );
 
     let steps = (600.0 / config.sim.dt).round() as usize;
