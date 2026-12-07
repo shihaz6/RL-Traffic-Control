@@ -103,11 +103,6 @@ impl Lane {
             let new_v = (vehicle.v + a * self.dt).max(0.0);
             vehicle.x += new_v * self.dt;
             vehicle.v = new_v;
-            vehicle.stopped_for = if new_v < STOPPED_SPEED {
-                vehicle.stopped_for + self.dt
-            } else {
-                0.0
-            };
         }
 
         // 3. Sideways moves for filtering. Each move is only made if it does
@@ -125,6 +120,21 @@ impl Lane {
         self.try_enter();
 
         done
+    }
+
+    /// Start or stop each vehicle's queue clock, given the time at the end of the
+    /// step. A vehicle becomes queued when it is stopped or nearly stopped short
+    /// of the stop line. It stays queued, even if it creeps forward, until it
+    /// crosses the stop line. Vehicles already queued keep their original time.
+    pub fn update_queue_clock(&mut self, now: f64) {
+        let stop = self.stop_s;
+        for vehicle in &mut self.vehicles {
+            if vehicle.x >= stop {
+                vehicle.queued_since = None; // crossed the stop line: the wait ends
+            } else if vehicle.queued_since.is_none() && vehicle.v < STOPPED_SPEED {
+                vehicle.queued_since = Some(now);
+            }
+        }
     }
 
     // ----- read-only access for tests, sensor and output ---------------------
@@ -286,7 +296,8 @@ impl Lane {
             v,
             exit_x: p.exit_x,
             arrived_at: p.arrived_at,
-            stopped_for: 0.0,
+            // It has been waiting outside since it arrived, so its wait carries on.
+            queued_since: Some(p.arrived_at),
         });
     }
 }
@@ -313,7 +324,7 @@ mod tests {
             v,
             exit_x: 1.0e9,
             arrived_at: 0.0,
-            stopped_for: 0.0,
+            queued_since: None,
         }
     }
 
