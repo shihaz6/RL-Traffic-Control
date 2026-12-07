@@ -131,6 +131,47 @@ print(state["phase"], state["queue"], state["true"]["queue_seconds"])
 
 The full state layout is in `docs/interfaces.md`.
 
+Evaluation and episode summaries:
+
+```python
+import traffic_py
+
+traffic_py.run_episode("fixed", "peak", seed=1, demand_scale=1.0)        # the results-table code
+sim = traffic_py.Simulator()
+sim.reset("normal", seed=1, demand_scale=1.0)
+# ... decide() once per 5 s decision ...
+sim.summary()          # avg_delay_s, avg_queue, worst_wait_s, served, arrived
+traffic_py.engine_info()   # git commit, dirty flag, config hash, observation contract
+```
+
+Store `engine_info()` with every result file. The summary fields are defined in
+`docs/interfaces.md`.
+
+## Speed (measured)
+
+Measured with `python rl/bench_envs.py --repeat 3` on 2026-12-07, Windows 11,
+Python 3.15, release build, the same settings for every row (scenario `normal`,
+demand 1.0, seed 42, 720 decisions per episode). Median of 3 runs.
+
+| Setup | Decisions per s | Simulated hours per min |
+|---|---|---|
+| 1 environment, one process | 10958 | 913 |
+| SubprocVecEnv, 2 workers | 336 | 28 |
+| SubprocVecEnv, 4 workers (4 physical cores) | 450 | 38 |
+| SubprocVecEnv, 8 workers (8 logical processors) | 587 | 49 |
+
+Machine: AMD Ryzen 3 7320U with Radeon Graphics, 4 physical cores, 8 logical
+processors. The laptop's power mode was not recorded. The numbers vary between
+runs (the 8-worker runs ranged from 431 to 599 decisions per s).
+
+**What this shows.** One environment in one process is about 30 times faster
+than the same work through `SubprocVecEnv` on Windows. Each vector step pays a
+fixed cost to pass data between processes, and with 720 decisions per episode
+that cost dominates. This is measured, not profiled: the cause has not been
+confirmed. More workers help a little, but not enough to match one process.
+Before training, measure again on the training machine, and consider whether
+PPO should use one process for the environment.
+
 ## Tests
 
 * Rust: `cargo test --manifest-path core/Cargo.toml` (core), `cargo test --manifest-path bindings/wasm/Cargo.toml` (web).
