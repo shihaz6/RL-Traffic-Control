@@ -9,3 +9,6 @@ bindings/wasm/pkg/
 .venv/
 __pycache__/
 *.pyc
+
+# RL training checkpoints (rl/train_ppo.py)
+rl/checkpoints/
