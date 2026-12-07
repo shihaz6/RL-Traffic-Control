@@ -216,6 +216,39 @@ fn same_seed_gives_identical_runs_and_different_seed_does_not() {
 }
 
 #[test]
+fn driver_variation_differs_between_seeds_and_repeats_within_a_seed() {
+    // The deviation of every driver who has arrived so far, in arrival order.
+    fn driver_values(seed: u64) -> Vec<f64> {
+        let mut config = Config::default_config();
+        config.sim.seed = seed;
+        let mut junction = Junction::new(&config);
+        let mut controller = FixedTimer { green_s: 30.0 };
+        for _ in 0..6000 {
+            junction.step(&mut controller);
+        }
+        let mut values: Vec<(u32, f64)> = Vec::new();
+        for approach in Approach::ALL {
+            for lane in 0..2 {
+                values.extend(junction.lane(approach, lane).vehicles().iter().map(|v| (v.id, v.driver)));
+            }
+        }
+        values.sort_by_key(|(id, _)| *id);
+        values.into_iter().map(|(_, d)| d).collect()
+    }
+
+    let a = driver_values(1);
+    assert!(a.len() > 10, "need several drivers to compare");
+    assert_eq!(a, driver_values(1), "same seed must give the same drivers");
+    assert_ne!(a, driver_values(2), "different seeds must give different drivers");
+
+    // Drivers really do differ from one another, and stay within the config's imperfection.
+    let imperfection = Config::default_config().vehicle.iter().find(|s| s.kind == VehicleKind::Car).unwrap().imperfection;
+    let cars_spread = a.iter().any(|d| d.abs() > 0.01);
+    assert!(cars_spread, "drivers should vary");
+    assert!(a.iter().all(|d| d.abs() <= 0.1 + 1e-12 && imperfection == 0.1), "deviation outside imperfection range");
+}
+
+#[test]
 fn safety_layer_keeps_every_approach_getting_green_under_a_stubborn_controller() {
     let config = Config::default_config();
     let mut junction = Junction::new(&config);
