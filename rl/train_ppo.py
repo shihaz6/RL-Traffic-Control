@@ -1,12 +1,12 @@
-"""PPO training on the toy environment (Workstream 2).
+"""PPO training on the REAL environment (Workstream 2).
 
-Run from the repo root.
-Windows (PowerShell or cmd):
-    .venv\Scripts\python rl\train_ppo.py            # uses [train] in rl/settings.toml
-    .venv\Scripts\python rl\train_ppo.py --timesteps 2000
-macOS or Linux:
-    .venv/bin/python rl/train_ppo.py
-    .venv/bin/python rl/train_ppo.py --timesteps 2000
+The environment is rl/traffic_env.py (Rust core through traffic_py). Each episode
+draws a scenario and a demand scale, so training is not limited to one demand.
+Settings are in [train] and [traffic_env] in rl/settings.toml.
+
+Build traffic_py first (see bindings/py/README.md). Then, from the repo root:
+    .venv/bin/python rl/train_ppo.py                     # total_timesteps from settings
+    .venv/bin/python rl/train_ppo.py --timesteps 20000 --tag smoke
 
 Long runs (Colab) save a checkpoint every --checkpoint-every steps. If the
 session stops, run the same command again with --resume latest: training
@@ -17,14 +17,16 @@ continues from the newest checkpoint in --out, or starts fresh if there is none.
 Files written to --out (default rl/checkpoints/, git-ignored):
     ckpt<tag>_<steps>_steps.zip   periodic checkpoints, used by --resume
     ppo_toy_<timesteps><tag>.zip  final model, written when the target is reached
+                                  (the name is kept for continuity with earlier runs)
 
 Step counts: PPO only stops at the end of a rollout (n_steps), so a run can
 finish up to n_steps past --timesteps. The file name keeps the requested number.
 
 Limits of a resume: the PPO rollout buffer is not saved, so up to one rollout
-(n_steps) of experience is lost. The demand-scale sampler restarts its random
-sequence. The hyperparameters (gamma, learning rate, n_steps) come from the
-checkpoint, so --gamma and the [train] values are ignored when resuming.
+(n_steps) of experience is lost. The environment's random stream restarts from
+the training seed, so episodes after a resume repeat those from the start. The
+hyperparameters (gamma, learning rate, n_steps) come from the checkpoint, so
+--gamma and the [train] values are ignored when resuming.
 """
 
 from __future__ import annotations
@@ -35,26 +37,12 @@ import sys
 import tomllib
 from pathlib import Path
 
-import gymnasium as gym
-import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from toy_env import SETTINGS_PATH, make_toy_env  # noqa: E402
-
-
-class RandomDemandWrapper(gym.Wrapper):
-    """Each episode uses one demand scale drawn from the training set."""
-
-    def __init__(self, env, scales: list[float], seed: int):
-        super().__init__(env)
-        self.scales = list(scales)
-        self.rng = np.random.default_rng(seed)
-
-    def reset(self, **kwargs):
-        self.env.unwrapped.set_demand_scale(float(self.rng.choice(self.scales)))
-        return self.env.reset(**kwargs)
+from toy_env import SETTINGS_PATH  # noqa: E402
+from traffic_env import make_traffic_env  # noqa: E402
 
 
 def latest_checkpoint(ckpt_dir: Path, prefix: str) -> Path | None:
@@ -95,10 +83,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--timesteps", type=int, default=None, help="total training steps (not extra steps)")
     parser.add_argument("--out", type=str, default=None)
-    parser.add_argument("--reward-mode", choices=["queue", "queue_seconds"], default=None)
-    parser.add_argument("--reward-scale", type=float, default=None)
+    parser.add_argument("--reward-scale", type=float, default=None,
+                        help="override queue_second_reward_scale in [traffic_env]")
     parser.add_argument("--gamma", type=float, default=None)
-    parser.add_argument("--switch-penalty", type=float, default=None)
     parser.add_argument("--tag", type=str, default="", help="suffix for the checkpoint and model names")
     parser.add_argument("--checkpoint-every", type=int, default=None,
                         help="save a checkpoint every N steps (0 turns checkpoints off)")
@@ -107,7 +94,8 @@ def main() -> None:
     args = parser.parse_args()
 
     with open(SETTINGS_PATH, "rb") as f:
-        train_cfg = tomllib.load(f)["train"]
+        settings = tomllib.load(f)
+    train_cfg = settings["train"]
 
     timesteps = args.timesteps or int(train_cfg["total_timesteps"])
     ckpt_dir = Path(args.out or train_cfg["checkpoint_dir"])
@@ -118,18 +106,13 @@ def main() -> None:
     suffix = f"_{args.tag}" if args.tag else ""
     prefix = f"ckpt{suffix}"
 
-    env_overrides = {}
-    if args.reward_mode is not None:
-        env_overrides["reward_mode"] = args.reward_mode
+    overrides = {}
     if args.reward_scale is not None:
-        env_overrides["reward_scale"] = args.reward_scale
-    if args.switch_penalty is not None:
-        env_overrides["switch_penalty"] = args.switch_penalty
-    env = RandomDemandWrapper(
-        make_toy_env(**env_overrides),
-        scales=[float(s) for s in train_cfg["train_demand_scales"]],
-        seed=int(train_cfg["seed"]),
-    )
+        overrides["queue_second_reward_scale"] = args.reward_scale
+    env = make_traffic_env(**overrides)
+    # Seed the environment's random stream once, so the episodes are reproducible.
+    env.reset(seed=int(train_cfg["seed"]))
+
     gamma = args.gamma if args.gamma is not None else float(train_cfg["gamma"])
     model = build_model(env, train_cfg, gamma, args.resume, ckpt_dir, prefix)
 
