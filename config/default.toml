@@ -1,0 +1,149 @@
+# ---------------------------------------------------------------------------
+# All tunable numbers for the simulator live in this file.
+# Units are given after each value. Values marked PLACEHOLDER are guesses to be
+# calibrated against real traffic counts later.
+# ---------------------------------------------------------------------------
+
+[sim]
+dt = 0.1               # seconds per simulation step (fixed)
+seed = 42              # random seed: same seed = identical run
+lane_length_m = 200.0  # length of the single lane used in milestone 1
+
+[demand]
+rate_veh_per_hour = 1200.0   # average arrivals per hour on the lane
+# Share of each vehicle type among arrivals. Weights are normalised, so they
+# do not need to add up to 1.
+[[demand.mix]]
+kind = "motorcycle"
+weight = 0.20
+[[demand.mix]]
+kind = "three_wheeler"
+weight = 0.10
+[[demand.mix]]
+kind = "car"
+weight = 0.50
+[[demand.mix]]
+kind = "van"
+weight = 0.05
+[[demand.mix]]
+kind = "mini_bus"
+weight = 0.02
+[[demand.mix]]
+kind = "large_bus"
+weight = 0.02
+[[demand.mix]]
+kind = "light_goods"
+weight = 0.05
+[[demand.mix]]
+kind = "medium_goods"
+weight = 0.03
+[[demand.mix]]
+kind = "heavy_goods"
+weight = 0.03
+
+# ---------------------------------------------------------------------------
+# Vehicle presets. From a University of Moratuwa SUMO calibration paper:
+#   accel (m/s^2), decel (m/s^2), length (m), min_gap (m), max_speed_kmh.
+# width, time_headway and imperfection are PLACEHOLDERS.
+#   time_headway: IDM desired time gap to the vehicle in front (s).
+#   imperfection: driver randomness, 0 = perfect driver (used from milestone 2).
+# ---------------------------------------------------------------------------
+
+[[vehicle]]
+kind = "motorcycle"
+accel = 6.0
+decel = 4.5
+length = 2.0
+min_gap = 0.1
+max_speed_kmh = 60.0
+width = 0.8            # PLACEHOLDER
+time_headway = 0.8     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "three_wheeler"
+accel = 4.0
+decel = 4.5
+length = 2.6
+min_gap = 0.8
+max_speed_kmh = 45.0
+width = 1.3            # PLACEHOLDER
+time_headway = 1.0     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "car"
+accel = 3.2
+decel = 4.0
+length = 4.2
+min_gap = 1.5
+max_speed_kmh = 55.0
+width = 1.8            # PLACEHOLDER
+time_headway = 1.2     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "van"
+accel = 2.2
+decel = 3.0
+length = 5.0
+min_gap = 1.8
+max_speed_kmh = 35.0
+width = 1.9            # PLACEHOLDER
+time_headway = 1.2     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "mini_bus"
+accel = 2.0
+decel = 3.0
+length = 8.0
+min_gap = 2.0
+max_speed_kmh = 35.0
+width = 2.4            # PLACEHOLDER
+time_headway = 1.4     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "large_bus"
+accel = 1.8
+decel = 2.8
+length = 11.0
+min_gap = 2.5
+max_speed_kmh = 30.0
+width = 2.5            # PLACEHOLDER
+time_headway = 1.4     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "light_goods"
+accel = 2.0
+decel = 3.0
+length = 5.5
+min_gap = 2.0
+max_speed_kmh = 35.0
+width = 2.0            # PLACEHOLDER
+time_headway = 1.2     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "medium_goods"
+accel = 1.8
+decel = 3.0
+length = 7.5
+min_gap = 2.5
+max_speed_kmh = 30.0
+width = 2.4            # PLACEHOLDER
+time_headway = 1.4     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
+
+[[vehicle]]
+kind = "heavy_goods"
+accel = 1.5
+decel = 2.5
+length = 10.5
+min_gap = 3.0
+max_speed_kmh = 25.0
+width = 2.5            # PLACEHOLDER
+time_headway = 1.5     # PLACEHOLDER
+imperfection = 0.1     # PLACEHOLDER
