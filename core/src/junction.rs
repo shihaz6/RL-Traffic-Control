@@ -204,10 +204,13 @@ impl Junction {
                 }
             }
         };
+        // Each driver gets their own deviation, drawn from the seeded generator.
+        let driver = spec.imperfection * (2.0 * self.rng.next_f64() - 1.0);
         let id = self.new_id();
         let pending = Pending {
             id,
             spec,
+            driver,
             movement,
             exit_x: self.approach_len + self.box_len[m],
             arrived_at: self.time,
@@ -264,6 +267,7 @@ mod tests {
         junction.lane_mut(Approach::North, 1).push_pending(Pending {
             id,
             spec: car,
+            driver: 0.0,
             movement: Movement::Straight,
             exit_x: 125.0,
             arrived_at: 0.0,
