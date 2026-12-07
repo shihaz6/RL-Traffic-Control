@@ -1,0 +1,11 @@
+[package]
+name = "traffic_core"
+version = "0.1.0"
+edition = "2021"
+description = "Headless traffic simulation core: vehicles, one junction, signals. No UI."
+
+[dependencies]
+# serde turns the TOML config into Rust structs automatically.
+serde = { version = "1", features = ["derive"] }
+# toml reads the config/default.toml file.
+toml = "0.8"
