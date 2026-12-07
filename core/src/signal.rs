@@ -87,6 +87,13 @@ impl Signal {
         self.phase
     }
 
+    /// The approach that gets green after amber and all-red. During a green it
+    /// equals `green()`. During amber and all-red it is the approach that has
+    /// just been given green.
+    pub fn next_green(&self) -> Approach {
+        self.next_green
+    }
+
     pub fn time_in_phase(&self) -> f64 {
         self.time_in_phase
     }
