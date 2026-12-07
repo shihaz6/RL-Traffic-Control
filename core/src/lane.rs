@@ -28,6 +28,8 @@ pub enum Light {
 pub struct Pending {
     pub id: u32,
     pub spec: VehicleSpec,
+    /// This driver's personal deviation (see `Vehicle::driver`).
+    pub driver: f64,
     pub movement: Movement,
     /// Position at which this vehicle's route ends.
     pub exit_x: f64,
@@ -92,7 +94,7 @@ impl Lane {
                 (Some(r), Some(s)) => Some(if r.0 <= s.0 { r } else { s }),
                 (r, s) => r.or(s),
             };
-            accel.push(idm_accel(&me.spec, me.v, leader));
+            accel.push(idm_accel(&me.spec, me.driver, me.v, leader));
             wants_side.push(self.wants_to_filter(&me, real));
         }
 
@@ -263,7 +265,7 @@ impl Lane {
             return;
         }
         // Enter no faster than the nearest vehicle that is close to the entrance.
-        let desired = p.spec.desired_speed();
+        let desired = p.spec.desired_speed() * (1.0 + p.driver);
         let nearest = self
             .vehicles
             .iter()
@@ -278,6 +280,7 @@ impl Lane {
             id: p.id,
             spec: p.spec,
             movement: p.movement,
+            driver: p.driver,
             x: 0.0,
             y: 0.0,
             v,
@@ -304,6 +307,7 @@ mod tests {
             id,
             spec,
             movement: Movement::Straight,
+            driver: 0.0,
             x,
             y: 0.0,
             v,
