@@ -213,14 +213,15 @@ mod tests {
         step_until_not_green(&mut sig, Action::SwitchTo(Approach::East));
         assert_eq!(sig.phase(), Phase::Yellow);
 
-        let mut yellow_steps = 1;
+        // Count the steps taken while in each phase.
+        let mut yellow_steps = 0;
         while sig.phase() == Phase::Yellow {
             sig.step(DT, Action::Hold);
             yellow_steps += 1;
         }
         assert_eq!(yellow_steps, 30, "3.0 s yellow");
 
-        let mut red_steps = 1;
+        let mut red_steps = 0;
         while sig.phase() == Phase::AllRed {
             sig.step(DT, Action::Hold);
             red_steps += 1;
