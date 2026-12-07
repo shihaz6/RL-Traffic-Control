@@ -12,7 +12,7 @@ traffic lights. No SUMO or other traffic engine is used.
 | 2. Full junction: signals with safety layer, mixed vehicles, turning, realism tests | Done |
 | 3. Fixed-timer and Max-Pressure baselines, scenarios, results table | Done |
 | 4. Web page (Rust core compiled to WebAssembly), compare mode | Done |
-| 5. Python module and Gymnasium environment | Not started |
+| 5. Python module (`traffic_py`) and Gymnasium environment | In review (branch `feat/py-bridge`, PR open) |
 | 6. PPO training, policy export, comparison | Not started |
 
 ## What the core does now
@@ -59,22 +59,22 @@ mean ± standard deviation across the 10 seeds (1 to 10).
 
 | Controller | Scenario | Veh/h | Avg delay (s) | Avg queue (veh) | Worst wait (s) |
 |---|---|---|---|---|---|
-| Fixed timer | light | 600 | 39.2 ± 0.9 | 5.6 ± 0.2 | 90.6 ± 0.7 |
-| Fixed timer | normal | 1200 | 42.2 ± 0.6 | 11.7 ± 0.4 | 91.4 ± 0.8 |
-| Fixed timer | peak | 2600 | 58.5 ± 3.8 | 34.5 ± 3.0 | 92.5 ± 0.2 |
-| Fixed timer | uneven | 1150 | 43.9 ± 1.3 | 11.6 ± 0.6 | 91.8 ± 0.6 |
-| Max-Pressure | light | 600 | 15.1 ± 0.7 | 1.6 ± 0.1 | 71.0 ± 12.2 |
-| Max-Pressure | normal | 1200 | 20.8 ± 0.8 | 4.7 ± 0.3 | 85.3 ± 6.7 |
-| Max-Pressure | peak | 2600 | 231.0 ± 31.1 | 143.7 ± 24.8 | 509.8 ± 66.6 |
-| Max-Pressure | uneven | 1150 | 19.7 ± 0.9 | 4.1 ± 0.3 | 89.7 ± 5.7 |
+| Fixed timer | light | 600 | 39.2 ± 0.9 | 5.6 ± 0.2 | 107.1 ± 2.1 |
+| Fixed timer | normal | 1200 | 42.2 ± 0.6 | 11.7 ± 0.4 | 118.4 ± 10.8 |
+| Fixed timer | peak | 2600 | 58.5 ± 3.8 | 34.5 ± 3.0 | 207.3 ± 25.1 |
+| Fixed timer | uneven | 1150 | 43.9 ± 1.3 | 11.6 ± 0.6 | 149.9 ± 16.7 |
+| Max-Pressure | light | 600 | 15.0 ± 0.7 | 1.6 ± 0.1 | 83.6 ± 14.6 |
+| Max-Pressure | normal | 1200 | 20.8 ± 0.8 | 4.7 ± 0.3 | 104.5 ± 12.1 |
+| Max-Pressure | peak | 2600 | 231.0 ± 31.1 | 143.7 ± 24.8 | 706.3 ± 76.7 |
+| Max-Pressure | uneven | 1150 | 19.6 ± 0.9 | 4.1 ± 0.3 | 107.5 ± 7.4 |
 
 **What the table shows**
 
 * Max-Pressure has much lower delay and queues than the fixed timer in the
   light, normal and uneven scenarios. In the uneven scenario it halves the
-  delay (19.7 s against 43.9 s).
+  delay (19.6 s against 43.9 s).
 * At peak demand Max-Pressure collapses: queues grow without limit and the
-  worst wait reaches about 510 s.
+  worst wait reaches about 700 s.
 * **Why it collapses** (measured in a separate run, not in the table): at peak
   Max-Pressure changes the signal 299 times an hour, against 119 for the fixed
   timer. It spends 1,500 s of the hour in amber and all-red, against 595 s, and
@@ -86,18 +86,25 @@ mean ± standard deviation across the 10 seeds (1 to 10).
 * **Worst wait above 90 s is not a safety failure.** The safety layer bounds the
   time an approach goes without green, not how long one vehicle waits. Once an
   approach is oversaturated, vehicles queue for several cycles, so a single
-  vehicle can wait far longer than 90 s. The fixed timer stays near 90 s only
-  because it never falls behind at these demands.
+  vehicle can wait far longer than 90 s. Even the fixed timer's worst wait is
+  above 90 s in every scenario, because a vehicle's wait is counted from the
+  moment it joins the queue, not from when it last moved.
 
 **Measurement notes**
-* "Avg delay" is the extra time from arrival to exit, compared with driving at
-  full speed. Time waiting outside the junction counts.
+* "Avg delay" is the extra time from arrival to exit, compared with the same
+  driver's own free-flow speed. Time waiting outside the junction counts. Each
+  driver's free-flow time uses their own desired speed, so the delay is never
+  negative. Before this fix (branch `fix/web-anomalies`) it used the nominal
+  speed, which gave small negative values for fast drivers.
 * "Avg queue" is the number of vehicles on the approaches plus those waiting to
   enter, averaged over every 0.1 s step of the hour. The sensor counts only
   nearly stopped vehicles on the approaches, so vehicles still moving through
   the stop line are not in this figure.
-* "Worst wait" is the longest any single vehicle has been stopped or waiting at
-  any moment of the hour.
+* "Worst wait" is the longest current wait of any single vehicle. A vehicle is
+  waiting from the moment it first becomes queued (stopped or nearly stopped
+  short of the stop line, or waiting outside to enter) until it crosses the stop
+  line. The wait is not reset when the vehicle creeps forward. Before the wait-clock
+  change (branch `feat/py-bridge`) this figure counted only stopped time, so it was lower.
 * Each run starts from an empty junction, so the figures include the start-up
   period.
 
@@ -175,6 +182,18 @@ panels with a comparison banner. Screenshots show the junction, vehicles at
 the stop lines and the charts. This was a check on one machine, not a test
 across browsers.
 
+## Python bridge and RL environment (milestone 5)
+
+The Rust core is available to Python as `traffic_py`, built with PyO3 and maturin
+(abi3: one wheel for Python 3.10 and later). `rl/traffic_env.py` wraps it as a
+Gymnasium environment with the 14-value observation in `docs/interfaces.md`.
+
+Build and run instructions for Windows, a fresh Linux clone, and Colab are in
+[`bindings/py/README.md`](bindings/py/README.md).
+
+Measured speed (one process, random actions): about 4,150 decisions per second,
+or about 208,000 simulation steps per second. A 720-decision episode takes 0.17 s.
+
 ## Folder layout
 
 ```
@@ -184,6 +203,13 @@ RL-Traffic-Control/
 ├── bindings/wasm/          crate `traffic_wasm`: WebAssembly bindings for the core
 │   ├── src/lib.rs          simulation state, JSON snapshot, JS-facing wrapper, tests
 │   └── pkg/                generated by wasm-pack (not committed)
+├── bindings/py/            crate `traffic_py`: the simulator as a Python module (PyO3, abi3)
+│   ├── src/lib.rs          the `Simulator` class: reset, decide, state
+│   └── README.md           build steps for Windows, Linux and Colab
+├── rl/                     Workstream 2: Gymnasium environments and PPO training
+│   ├── traffic_env.py      the real environment (Rust core through traffic_py)
+│   ├── toy_env.py          development stand-in environment
+│   └── tests/              environment checks and the toy/real parity check
 ├── web/                    the browser simulator (Vite, plain JavaScript, Canvas)
 │   ├── index.html          page layout and controls
 │   ├── src/main.js         frame loop, controls, compare mode

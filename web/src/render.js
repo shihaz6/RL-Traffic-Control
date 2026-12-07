@@ -109,6 +109,31 @@ export function drawJunction(ctx, snap, geo) {
   ];
   ['N', 'E', 'S', 'W'].forEach((text, a) => ctx.fillText(text, labelAt[a][0], labelAt[a][1]));
 
+  // Vehicles waiting outside the junction are counted in the queue but are not
+  // drawn, so say how many there are at the far end of each arm.
+  for (let a = 0; a < 4; a++) {
+    const outside = snap.approaches[a].outside;
+    if (!outside) continue;
+    // Position in the arm's frame, turned into screen coordinates so the text stays upright.
+    const along = (extent - 16) * scale;
+    const across = (road / 2 + 3) * scale;
+    const cos = Math.cos(ARM_ANGLE[a]);
+    const sin = Math.sin(ARM_ANGLE[a]);
+    const cx = cos * along - sin * across;
+    const cy = sin * along + cos * across;
+    const text = `+${outside} outside`;
+    ctx.save();
+    ctx.font = '600 11px system-ui, sans-serif';
+    const w = ctx.measureText(text).width + 10;
+    ctx.fillStyle = 'rgba(15, 18, 24, 0.9)';
+    ctx.fillRect(cx - w / 2, cy - 8, w, 16);
+    ctx.fillStyle = '#f2c94c';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, cy);
+    ctx.restore();
+  }
+
   // Vehicles.
   for (const v of snap.vehicles) {
     drawVehicle(ctx, v, geo, scale);

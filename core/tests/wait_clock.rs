@@ -228,3 +228,24 @@ fn true_stats_include_slow_moving_vehicles_and_those_outside() {
     assert!(truth.waiting_vehicles >= 2, "got {}", truth.waiting_vehicles);
     assert!(truth.longest_wait_s > 4.0, "got {}", truth.longest_wait_s);
 }
+
+#[test]
+fn sensor_counts_vehicles_waiting_outside_separately() {
+    let config = config();
+    let mut junction = Junction::new(&config);
+    let spec = car(&config);
+    let outside_id = junction.new_id();
+    junction.lane_mut(Approach::South, 1).push_pending(Pending {
+        id: outside_id,
+        spec,
+        driver: 0.0,
+        movement: Movement::Right,
+        exit_x: 1.0e9,
+        arrived_at: 0.0,
+    });
+    // Before the first step the vehicle is still outside the lane.
+    let before = junction.observe().approaches[Approach::South.index()];
+    assert_eq!(before.outside, 1);
+    assert_eq!(before.queue, 1);
+    assert_eq!(before.waiting, 1);
+}
