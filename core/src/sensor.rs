@@ -16,6 +16,9 @@ pub struct ApproachObs {
     /// Vehicles currently counted as waiting: queued at some point and not yet
     /// across the stop line, including slow-moving ones and those outside.
     pub waiting: usize,
+    /// Vehicles waiting outside the junction for room to enter. These are part of
+    /// `queue` and `waiting`, but they are not on the road yet.
+    pub outside: usize,
     /// Sum of how long each waiting vehicle has been waiting, seconds.
     pub total_wait_s: f64,
     /// Longest current wait of any waiting vehicle, seconds.
@@ -60,6 +63,7 @@ pub fn observe(junction: &Junction) -> Observation {
             for pending in lane.pending() {
                 let waited = now - pending.arrived_at;
                 obs.queue += 1;
+                obs.outside += 1;
                 obs.waiting += 1;
                 obs.total_wait_s += waited;
                 obs.max_wait_s = obs.max_wait_s.max(waited);
