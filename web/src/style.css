@@ -87,7 +87,14 @@ main { margin-top: 16px; }
 }
 .panel[hidden] { display: none; }
 .ptitle { font-weight: 600; margin: 2px 4px 8px; }
+.ptop { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ptop .ptitle { margin-bottom: 8px; }
+.zoom { display: flex; gap: 4px; margin-bottom: 8px; }
+.zoom button { padding: 2px 10px; min-width: 34px; }
 canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
+/* Drag to pan the junction: stop the phone browser scrolling the page instead. */
+canvas.junction { touch-action: none; cursor: grab; }
+canvas.junction.dragging { cursor: grabbing; }
 .stats {
   margin-top: 8px;
   color: var(--muted);
@@ -95,12 +102,29 @@ canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
   line-height: 1.5;
 }
 
+.kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kpis b { color: var(--text); font-weight: 650; }
+
 .banner {
   min-height: 1.4em;
   margin: 12px 0;
   text-align: center;
   color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
+.banner .big { font-size: 22px; font-weight: 700; color: var(--accent); }
+.banner .small { color: var(--muted); font-size: 14px; }
 
 .charts {
   display: grid;

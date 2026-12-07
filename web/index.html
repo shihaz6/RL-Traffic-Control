@@ -45,13 +45,27 @@
     <main>
       <section class="panels">
         <div class="panel" id="panelA">
-          <div class="ptitle" id="titleA"></div>
-          <canvas id="cvA" width="640" height="640"></canvas>
+          <div class="ptop">
+            <div class="ptitle" id="titleA"></div>
+            <div class="zoom">
+              <button data-zoom="out" data-panel="0" title="Zoom out">−</button>
+              <button data-zoom="fit" data-panel="0" title="Fit the junction to the panel">Fit</button>
+              <button data-zoom="in" data-panel="0" title="Zoom in">+</button>
+            </div>
+          </div>
+          <canvas class="junction" id="cvA" width="640" height="640"></canvas>
           <div class="stats" id="statsA"></div>
         </div>
         <div class="panel" id="panelB" hidden>
-          <div class="ptitle" id="titleB"></div>
-          <canvas id="cvB" width="640" height="640"></canvas>
+          <div class="ptop">
+            <div class="ptitle" id="titleB"></div>
+            <div class="zoom">
+              <button data-zoom="out" data-panel="1" title="Zoom out">−</button>
+              <button data-zoom="fit" data-panel="1" title="Fit the junction to the panel">Fit</button>
+              <button data-zoom="in" data-panel="1" title="Zoom in">+</button>
+            </div>
+          </div>
+          <canvas class="junction" id="cvB" width="640" height="640"></canvas>
           <div class="stats" id="statsB"></div>
         </div>
       </section>
