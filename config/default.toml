@@ -7,12 +7,11 @@
 [sim]
 dt = 0.1               # seconds per simulation step (fixed)
 seed = 42              # random seed: same seed = identical run
-lane_length_m = 200.0  # length of the single lane used in milestone 1
 
 [demand]
-rate_veh_per_hour = 1200.0   # average arrivals per hour on the lane
-# Share of each vehicle type among arrivals. Weights are normalised, so they
-# do not need to add up to 1.
+# Vehicles per hour arriving at each approach, in the order North, East, South, West.
+rates_veh_per_hour = [300.0, 300.0, 300.0, 300.0]
+# Share of each vehicle type among arrivals. Weights are normalised automatically.
 [[demand.mix]]
 kind = "motorcycle"
 weight = 0.20
@@ -41,12 +40,33 @@ weight = 0.03
 kind = "heavy_goods"
 weight = 0.03
 
+[junction]
+approach_length_m = 100.0   # inbound road from the entry to the stop line
+lane_width_m = 3.5          # each of the 2 inbound lanes per approach
+box_left_m = 12.0           # distance from stop line to exit for a left turn
+box_straight_m = 25.0       # ... for going straight
+box_right_m = 25.0          # ... for a right turn
+share_left = 0.25           # share of vehicles turning left / straight / right
+share_straight = 0.50       # (normalised automatically)
+share_right = 0.25
+lateral_speed_mps = 0.5     # PLACEHOLDER: sideways speed when filtering
+filter_speed_kmh = 15.0     # PLACEHOLDER: a filtering vehicle must be slower than this
+filter_range_m = 10.0       # PLACEHOLDER: it filters when the slow vehicle is this close
+
+[signal]
+yellow_s = 3.0       # amber light
+all_red_s = 2.0      # both-way clearance before the next approach gets green
+min_green_s = 7.0    # SAFETY: green can never end sooner than this
+max_green_s = 60.0   # SAFETY: green must end by this, if another approach is waiting
+max_wait_s = 90.0    # SAFETY: an approach waiting this long is served next
+
 # ---------------------------------------------------------------------------
 # Vehicle presets. From a University of Moratuwa SUMO calibration paper:
 #   accel (m/s^2), decel (m/s^2), length (m), min_gap (m), max_speed_kmh.
-# width, time_headway and imperfection are PLACEHOLDERS.
+# width, time_headway, imperfection are PLACEHOLDERS.
 #   time_headway: IDM desired time gap to the vehicle in front (s).
-#   imperfection: driver randomness, 0 = perfect driver (used from milestone 2).
+#   imperfection: driver randomness, 0 = perfect driver (not used yet).
+#   filters: may squeeze past slow vehicles through gaps.
 # ---------------------------------------------------------------------------
 
 [[vehicle]]
@@ -56,6 +76,7 @@ decel = 4.5
 length = 2.0
 min_gap = 0.1
 max_speed_kmh = 60.0
+filters = true
 width = 0.8            # PLACEHOLDER
 time_headway = 0.8     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -67,6 +88,7 @@ decel = 4.5
 length = 2.6
 min_gap = 0.8
 max_speed_kmh = 45.0
+filters = true
 width = 1.3            # PLACEHOLDER
 time_headway = 1.0     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -78,6 +100,7 @@ decel = 4.0
 length = 4.2
 min_gap = 1.5
 max_speed_kmh = 55.0
+filters = false
 width = 1.8            # PLACEHOLDER
 time_headway = 1.2     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -89,6 +112,7 @@ decel = 3.0
 length = 5.0
 min_gap = 1.8
 max_speed_kmh = 35.0
+filters = false
 width = 1.9            # PLACEHOLDER
 time_headway = 1.2     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -100,6 +124,7 @@ decel = 3.0
 length = 8.0
 min_gap = 2.0
 max_speed_kmh = 35.0
+filters = false
 width = 2.4            # PLACEHOLDER
 time_headway = 1.4     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -111,6 +136,7 @@ decel = 2.8
 length = 11.0
 min_gap = 2.5
 max_speed_kmh = 30.0
+filters = false
 width = 2.5            # PLACEHOLDER
 time_headway = 1.4     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -122,6 +148,7 @@ decel = 3.0
 length = 5.5
 min_gap = 2.0
 max_speed_kmh = 35.0
+filters = false
 width = 2.0            # PLACEHOLDER
 time_headway = 1.2     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -133,6 +160,7 @@ decel = 3.0
 length = 7.5
 min_gap = 2.5
 max_speed_kmh = 30.0
+filters = false
 width = 2.4            # PLACEHOLDER
 time_headway = 1.4     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
@@ -144,6 +172,7 @@ decel = 2.5
 length = 10.5
 min_gap = 3.0
 max_speed_kmh = 25.0
+filters = false
 width = 2.5            # PLACEHOLDER
 time_headway = 1.5     # PLACEHOLDER
 imperfection = 0.1     # PLACEHOLDER
