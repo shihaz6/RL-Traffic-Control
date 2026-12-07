@@ -63,16 +63,16 @@ mean ± standard deviation across the 10 seeds (1 to 10).
 | Fixed timer | normal | 1200 | 42.2 ± 0.6 | 11.7 ± 0.4 | 118.4 ± 10.8 |
 | Fixed timer | peak | 2600 | 58.5 ± 3.8 | 34.5 ± 3.0 | 207.3 ± 25.1 |
 | Fixed timer | uneven | 1150 | 43.9 ± 1.3 | 11.6 ± 0.6 | 149.9 ± 16.7 |
-| Max-Pressure | light | 600 | 15.1 ± 0.7 | 1.6 ± 0.1 | 83.6 ± 14.6 |
+| Max-Pressure | light | 600 | 15.0 ± 0.7 | 1.6 ± 0.1 | 83.6 ± 14.6 |
 | Max-Pressure | normal | 1200 | 20.8 ± 0.8 | 4.7 ± 0.3 | 104.5 ± 12.1 |
 | Max-Pressure | peak | 2600 | 231.0 ± 31.1 | 143.7 ± 24.8 | 706.3 ± 76.7 |
-| Max-Pressure | uneven | 1150 | 19.7 ± 0.9 | 4.1 ± 0.3 | 107.5 ± 7.4 |
+| Max-Pressure | uneven | 1150 | 19.6 ± 0.9 | 4.1 ± 0.3 | 107.5 ± 7.4 |
 
 **What the table shows**
 
 * Max-Pressure has much lower delay and queues than the fixed timer in the
   light, normal and uneven scenarios. In the uneven scenario it halves the
-  delay (19.7 s against 43.9 s).
+  delay (19.6 s against 43.9 s).
 * At peak demand Max-Pressure collapses: queues grow without limit and the
   worst wait reaches about 700 s.
 * **Why it collapses** (measured in a separate run, not in the table): at peak
@@ -91,8 +91,11 @@ mean ± standard deviation across the 10 seeds (1 to 10).
   moment it joins the queue, not from when it last moved.
 
 **Measurement notes**
-* "Avg delay" is the extra time from arrival to exit, compared with driving at
-  full speed. Time waiting outside the junction counts.
+* "Avg delay" is the extra time from arrival to exit, compared with the same
+  driver's own free-flow speed. Time waiting outside the junction counts. Each
+  driver's free-flow time uses their own desired speed, so the delay is never
+  negative. Before this fix (branch `fix/web-anomalies`) it used the nominal
+  speed, which gave small negative values for fast drivers.
 * "Avg queue" is the number of vehicles on the approaches plus those waiting to
   enter, averaged over every 0.1 s step of the hour. The sensor counts only
   nearly stopped vehicles on the approaches, so vehicles still moving through
