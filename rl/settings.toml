@@ -22,6 +22,15 @@ wait_scale = 120.0              # seconds
 # Reward: -(total queued vehicles) * reward_scale, per decision.
 reward_scale = 0.01
 
+[traffic_env]
+# The real environment (rl/traffic_env.py, Rust core through traffic_py).
+decision_interval_s = 5.0       # must equal traffic_py.DECISION_S
+episode_decisions = 720         # 720 decisions = 1 simulated hour
+scenarios = ["light", "normal", "peak", "uneven"]   # randomised each episode
+demand_scale_min = 0.6          # multiplier on the scenario's arrival rates
+demand_scale_max = 1.4
+queue_second_reward_scale = 0.01   # reward = -(true queue-seconds in the decision) * this
+
 [train]
 total_timesteps = 10000         # smoke test size; real runs will be much larger
 learning_rate = 0.0003
