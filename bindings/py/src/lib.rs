@@ -225,10 +225,30 @@ fn run_episode<'py>(
     summary_dict(py, &summary)
 }
 
+/// Version of the observation the policy sees (14 values, docs/interfaces.md).
+/// Changing the observation means a new version, and retraining.
+const OBSERVATION_CONTRACT: &str = "14-value-v1";
+
+/// What engine this module is: the git commit it was built from, whether the tree
+/// had uncommitted changes, a SHA-256 of config/default.toml, and the observation
+/// contract. Store this with every result file. Filled in by build.rs.
+#[pyfunction]
+fn engine_info<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    dict.set_item("git_commit", env!("TRAFFIC_PY_GIT_COMMIT"))?;
+    dict.set_item("git_dirty", env!("TRAFFIC_PY_GIT_DIRTY") == "true")?;
+    dict.set_item("config_sha256", env!("TRAFFIC_PY_CONFIG_SHA256"))?;
+    dict.set_item("observation_contract", OBSERVATION_CONTRACT)?;
+    dict.set_item("package_version", env!("CARGO_PKG_VERSION"))?;
+    dict.set_item("decision_s", DECISION_S)?;
+    Ok(dict)
+}
+
 #[pymodule]
 fn traffic_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Simulator>()?;
     m.add_function(wrap_pyfunction!(run_episode, m)?)?;
+    m.add_function(wrap_pyfunction!(engine_info, m)?)?;
     m.add("DECISION_S", DECISION_S)?;
     Ok(())
 }
