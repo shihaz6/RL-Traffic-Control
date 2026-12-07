@@ -107,6 +107,7 @@ impl SimState {
             for lane in 0..2 {
                 for v in self.junction.lane(approach, lane).vehicles() {
                     vehicles.push(json!({
+                        "id": v.id,
                         "approach": approach.index(),
                         "lane": lane,
                         "x": v.x,
