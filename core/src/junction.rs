@@ -50,6 +50,28 @@ impl Stats {
     }
 }
 
+/// The true state of the junction, read straight from the vehicles. Use this
+/// for rewards and reported results. The sensor is the controller's limited view.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TrueStats {
+    /// Vehicles waiting, counting slow-moving ones and those outside the junction.
+    pub waiting_vehicles: usize,
+    /// Sum of the current wait of every waiting vehicle, seconds.
+    pub waiting_seconds: f64,
+    /// Longest current wait of any waiting vehicle, seconds.
+    pub longest_wait_s: f64,
+    /// Vehicles that have completed their route so far.
+    pub served: u32,
+}
+
+impl TrueStats {
+    fn add_wait(&mut self, waited: f64) {
+        self.waiting_vehicles += 1;
+        self.waiting_seconds += waited;
+        self.longest_wait_s = self.longest_wait_s.max(waited);
+    }
+}
+
 pub struct Junction {
     dt: f64,
     time: f64,
@@ -134,7 +156,9 @@ impl Junction {
         for approach in Approach::ALL {
             let light = self.light_for(approach);
             for lane in 0..2 {
-                let exited = self.lanes[lane_index(approach, lane)].step(light);
+                let lane_ix = lane_index(approach, lane);
+                let exited = self.lanes[lane_ix].step(light);
+                self.lanes[lane_ix].update_queue_clock(self.time + self.dt);
                 for vehicle in exited {
                     self.record_exit(vehicle);
                 }
@@ -177,6 +201,26 @@ impl Junction {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// True waiting totals across the whole junction, from the vehicles themselves.
+    pub fn true_stats(&self) -> TrueStats {
+        let mut out = TrueStats {
+            served: self.stats.served,
+            ..TrueStats::default()
+        };
+        let now = self.time;
+        for lane in &self.lanes {
+            for vehicle in lane.vehicles() {
+                if let Some(since) = vehicle.queued_since {
+                    out.add_wait(now - since);
+                }
+            }
+            for pending in lane.pending() {
+                out.add_wait(now - pending.arrived_at);
+            }
+        }
+        out
     }
 
     /// Ids of two overlapping vehicles anywhere in the junction, or `None`.
