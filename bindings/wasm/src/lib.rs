@@ -86,6 +86,7 @@ impl SimState {
     /// Everything the page needs to draw one frame, as JSON.
     pub fn snapshot_json(&self) -> String {
         let obs = self.junction.observe();
+        let now = self.junction.time();
         let approaches: Vec<Value> = Approach::ALL
             .iter()
             .map(|a| {
@@ -113,7 +114,7 @@ impl SimState {
                         "length": v.spec.length,
                         "width": v.spec.width,
                         "movement": movement_name(v.movement),
-                        "wait": v.stopped_for,
+                        "wait": v.queued_since.map_or(0.0, |since| now - since),
                     }));
                 }
             }
