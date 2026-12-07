@@ -73,9 +73,10 @@ fn safety_layer_overrides_max_pressure_when_its_choice_would_hold_forever() {
     let (time, _) = first_switch(&mut junction, &mut controller);
 
     // 40 cars need about 80 s to clear, so North still has a queue at 60 s.
-    // Max-Pressure keeps asking to hold North, so the switch at exactly the
-    // maximum green (60 s) can only come from the safety layer.
-    assert!((time - 60.0).abs() < 0.2, "switch at {time:.1} s, expected the 60 s maximum green");
+    // Max-Pressure keeps asking to hold North, so the switch decision at the
+    // 60 s maximum green can only come from the safety layer. The new green
+    // then appears after 3 s amber and 2 s all-red: 65 s.
+    assert!((time - 65.0).abs() < 0.2, "new green at {time:.1} s, expected 60 s + 3 s amber + 2 s all-red");
     assert!(
         junction.observe().approaches[Approach::North.index()].queue > 0,
         "North should still have had vehicles waiting when the safety layer switched"
