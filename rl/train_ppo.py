@@ -85,6 +85,8 @@ def main() -> None:
     parser.add_argument("--out", type=str, default=None)
     parser.add_argument("--reward-scale", type=float, default=None,
                         help="override queue_second_reward_scale in [traffic_env]")
+    parser.add_argument("--switch-penalty", type=float, default=None,
+                        help="extra reward cost per switch (overrides [traffic_env]; 0 = documented reward)")
     parser.add_argument("--gamma", type=float, default=None)
     parser.add_argument("--tag", type=str, default="", help="suffix for the checkpoint and model names")
     parser.add_argument("--checkpoint-every", type=int, default=None,
@@ -109,6 +111,8 @@ def main() -> None:
     overrides = {}
     if args.reward_scale is not None:
         overrides["queue_second_reward_scale"] = args.reward_scale
+    if args.switch_penalty is not None:
+        overrides["switch_penalty"] = args.switch_penalty
     env = make_traffic_env(**overrides)
     # Seed the environment's random stream once, so the episodes are reproducible.
     env.reset(seed=int(train_cfg["seed"]))
