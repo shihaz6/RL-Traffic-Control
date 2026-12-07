@@ -35,9 +35,10 @@ def test_engine_info_has_every_field():
 
 
 def test_config_hash_is_the_sha256_of_the_config_file():
+    # The hash ignores line endings (CR is dropped), so CRLF and LF checkouts agree.
     info = traffic_py.engine_info()
-    expected = hashlib.sha256((ROOT / "config" / "default.toml").read_bytes()).hexdigest()
-    assert info["config_sha256"] == expected
+    text = (ROOT / "config" / "default.toml").read_bytes().replace(b"\r", b"")
+    assert info["config_sha256"] == hashlib.sha256(text).hexdigest()
 
 
 def test_commit_is_a_full_git_hash_or_unknown():
