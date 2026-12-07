@@ -1,0 +1,14 @@
+[package]
+name = "traffic_wasm"
+version = "0.1.0"
+edition = "2021"
+description = "WebAssembly bindings for traffic_core, used by the browser simulator"
+
+# cdylib: the .wasm file for the browser. rlib: lets `cargo test` run natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+traffic_core = { path = "../../core" }
+wasm-bindgen = "0.2"
+serde_json = "1"
