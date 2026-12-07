@@ -30,6 +30,9 @@ export function drawChart(canvas, { title, series }) {
     }
   }
   const vTop = niceCeil(vMax);
+  // Counts (vehicles) are shown without decimals; other values with one.
+  const integers = series.every((s) => s.points.every(([, v]) => Number.isInteger(v)));
+  const format = (v) => (integers ? v.toFixed(0) : formatValue(v));
   const x = (t) => PAD.left + (t / tMax) * plotW;
   const y = (v) => PAD.top + plotH - (v / vTop) * plotH;
 
@@ -53,7 +56,7 @@ export function drawChart(canvas, { title, series }) {
     ctx.lineTo(W - PAD.right, py);
     ctx.stroke();
     ctx.fillStyle = '#8a93a6';
-    ctx.fillText(formatValue(v), PAD.left - 6, py);
+    ctx.fillText(format(v), PAD.left - 6, py);
   }
   // Time labels along the bottom (in minutes).
   ctx.textAlign = 'center';
@@ -80,12 +83,13 @@ export function drawChart(canvas, { title, series }) {
     });
     ctx.stroke();
     const last = s.points[s.points.length - 1][1];
-    legendItems.push(`${s.label}: ${formatValue(last)}`);
+    legendItems.push(`${s.label}: ${format(last)}`);
     legendItems.push(s.color);
   }
-  // Legend along the top right, one entry per series.
+  // Legend along the top right, one entry per series. Walk backwards so the
+  // first series ends up leftmost.
   ctx.font = '11px system-ui, sans-serif';
-  for (let i = 0; i < legendItems.length; i += 2) {
+  for (let i = legendItems.length - 2; i >= 0; i -= 2) {
     const text = legendItems[i];
     const color = legendItems[i + 1];
     const width = ctx.measureText(text).width;
