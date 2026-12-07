@@ -8,7 +8,9 @@ It has the same observation and action spaces as the toy environment
 * Action: Discrete(4), the approach to give green next. The Rust signal applies the
   safety layer (min green, max green, max wait, amber, all-red).
 * One decision every 5 simulated seconds; 720 decisions per episode.
-* Reward: -(true queue-seconds in the decision) * queue_second_reward_scale.
+* Reward: -(true queue-seconds in the decision) * queue_second_reward_scale,
+  minus switch_penalty for each decision in which a switch starts (default 0,
+  so the reward is the documented one unless a training run sets it).
   Queue-seconds come from the simulator's true state, never from the sensor.
 
 Each episode draws a scenario, a demand scale in [0.6, 1.4], and a simulator seed
@@ -59,6 +61,7 @@ class TrafficEnv(gym.Env):
         self.scale_min = float(cfg["demand_scale_min"])
         self.scale_max = float(cfg["demand_scale_max"])
         self.reward_scale = float(cfg["queue_second_reward_scale"])
+        self.switch_penalty = float(cfg.get("switch_penalty", 0.0))
         self.n_steps = int(cfg["episode_decisions"])
         self.queue_scale = float(toy["queue_scale"])
         self.wait_scale = float(toy["wait_scale"])
@@ -84,7 +87,8 @@ class TrafficEnv(gym.Env):
         scale = options.get("demand_scale")
         if scale is None:
             scale = float(self.np_random.uniform(self.scale_min, self.scale_max))
-        sim_seed = int(self.np_random.integers(0, 2**32 - 1))
+        drawn_seed = int(self.np_random.integers(0, 2**32 - 1))  # always drawn, so the stream is unchanged
+        sim_seed = drawn_seed if options.get("sim_seed") is None else int(options["sim_seed"])
 
         if self.sim is None:
             self.sim = traffic_py.Simulator()
@@ -98,6 +102,8 @@ class TrafficEnv(gym.Env):
         self.decisions += 1
         true = state["true"]
         reward = -float(true["queue_seconds"]) * self.reward_scale
+        if state["switched"]:
+            reward -= self.switch_penalty
         truncated = self.decisions >= self.n_steps
         info = {
             "switched": bool(state["switched"]),
