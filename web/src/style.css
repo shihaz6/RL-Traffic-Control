@@ -1,24 +1,29 @@
-/* Dark, readable theme. Plain CSS, no framework. */
+/* Modern, glassy dark-CG theme. Plain CSS, no framework. */
 
 :root {
-  --bg: #0f1218;
-  --panel: #171c26;
-  --line: #262d3a;
-  --text: #e6e9ef;
-  --muted: #8a93a6;
-  --accent: #56ccf2;
-  --accent-2: #f2994a;
+  --bg: #080b12;
+  --panel: rgba(20, 26, 38, 0.65);
+  --line: rgba(255, 255, 255, 0.09);
+  --text: #eef2f9;
+  --muted: #8f9bb3;
+  --accent: #38bdf8;
+  --accent-2: #fb923c;
+  --glow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
-  padding: 16px 20px 40px;
-  background: var(--bg);
+  padding: 18px 24px 44px;
+  background:
+    radial-gradient(circle at 15% 10%, rgba(56, 189, 248, 0.12), transparent 40%),
+    radial-gradient(circle at 85% 15%, rgba(251, 146, 60, 0.08), transparent 40%),
+    var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
+  min-height: 100vh;
 }
 
 header {
@@ -35,10 +40,13 @@ h1 { margin: 0; font-size: 22px; font-weight: 650; }
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 18px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   background: var(--panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
+  box-shadow: var(--glow);
 }
 .controls label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .controls label.toggle { color: var(--text); }
@@ -80,10 +88,13 @@ main { margin-top: 16px; }
 }
 .panel {
   background: var(--panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px;
+  border-radius: 14px;
+  padding: 12px;
   width: min(640px, 100%);
+  box-shadow: var(--glow);
 }
 .panel[hidden] { display: none; }
 .ptitle { font-weight: 600; margin: 2px 4px 8px; }

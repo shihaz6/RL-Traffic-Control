@@ -66,6 +66,22 @@ export function drawJunction(ctx, snap, geo) {
     ctx.lineTo(extent * scale, 0);
     ctx.stroke();
     ctx.setLineDash([]);
+    // Road edge curbs.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(STOP_LINE_M * scale, (-road / 2) * scale);
+    ctx.lineTo(extent * scale, (-road / 2) * scale);
+    ctx.moveTo(STOP_LINE_M * scale, (road / 2) * scale);
+    ctx.lineTo(extent * scale, (road / 2) * scale);
+    ctx.stroke();
+    // Crosswalk stripes just before the stop line.
+    ctx.fillStyle = 'rgba(230, 233, 239, 0.35)';
+    const stripeCount = 5;
+    const stripeStep = (road * scale) / stripeCount;
+    for (let s = 0; s < stripeCount; s++) {
+      ctx.fillRect((STOP_LINE_M - 1.6) * scale, (-road / 2) * scale + s * stripeStep + 2, 1.1 * scale, stripeStep - 4);
+    }
     // Stop line.
     ctx.strokeStyle = '#e6e9ef';
     ctx.lineWidth = 3;
