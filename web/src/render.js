@@ -45,8 +45,22 @@ export function drawJunction(ctx, snap, geo) {
   const road = 2 * geo.lane_width_m; // road width in metres (two lanes)
 
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#0f1218';
+  ctx.fillStyle = '#090d16';
   ctx.fillRect(0, 0, W, H);
+  // Subtle night-city grid.
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.04)';
+  ctx.lineWidth = 1;
+  const gridStep = 32;
+  ctx.beginPath();
+  for (let gx = 0; gx < W; gx += gridStep) {
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, H);
+  }
+  for (let gy = 0; gy < H; gy += gridStep) {
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+  }
+  ctx.stroke();
 
   ctx.save();
   ctx.translate(W / 2, H / 2);
@@ -105,9 +119,11 @@ export function drawJunction(ctx, snap, geo) {
     ctx.rotate(ARM_ANGLE[a]);
     const x = (STOP_LINE_M + 3) * scale;
     const y = (-road / 2 - 2.5) * scale;
+    ctx.shadowColor = colour;
+    ctx.shadowBlur = 18;
     ctx.fillStyle = colour;
     ctx.beginPath();
-    ctx.arc(x, y, Math.max(4, 1.1 * scale), 0, 2 * Math.PI);
+    ctx.arc(x, y, Math.max(4.5, 1.2 * scale), 0, 2 * Math.PI);
     ctx.fill();
     ctx.restore();
   }
