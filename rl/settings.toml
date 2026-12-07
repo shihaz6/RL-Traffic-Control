@@ -32,6 +32,7 @@ n_epochs = 10
 gamma = 0.99
 seed = 1                        # training seed (evaluation uses different seeds)
 checkpoint_dir = "rl/checkpoints"
+checkpoint_every = 50000        # steps between resumable checkpoints (0 = off)
 # Training demand: each episode picks one of these multiples of the base demand.
 train_demand_scales = [0.7, 1.0, 1.3]
 
