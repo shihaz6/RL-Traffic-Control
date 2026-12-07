@@ -280,7 +280,10 @@ impl Junction {
     fn record_exit(&mut self, vehicle: Vehicle) {
         // The vehicle leaves at the end of this step.
         let travel = self.time + self.dt - vehicle.arrived_at;
-        let free_flow = vehicle.exit_x / vehicle.spec.desired_speed();
+        // Free flow is this driver's own desired speed, not the nominal one. A faster
+        // driver then has zero delay, not a negative delay.
+        let own_speed = vehicle.spec.desired_speed() * (1.0 + vehicle.driver);
+        let free_flow = vehicle.exit_x / own_speed;
         self.stats.served += 1;
         self.stats.total_travel_s += travel;
         self.stats.total_free_flow_s += free_flow;
