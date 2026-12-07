@@ -8,8 +8,8 @@ Run from the repo root:
 
 The check runs the exported JSON with plain NumPy (no torch or SB3), the way the
 browser will, and compares its choice with the trained model on:
-  * every decision made during the held-out evaluation episodes ([eval] in
-    rl/settings.toml), with the model driving the environment, and
+  * every decision made during the held-out evaluation episodes (evaluate.py,
+    all scenarios and seeds in [eval]), with the model driving the real environment, and
   * random observations inside the observation space.
 It also compares the raw output scores (logits). Exit code 1 if any action differs.
 """
@@ -27,7 +27,9 @@ import torch
 from stable_baselines3 import PPO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from toy_env import OBS_SIZE, SETTINGS_PATH, make_toy_env  # noqa: E402
+from evaluate import eval_episodes  # noqa: E402
+from toy_env import OBS_SIZE, SETTINGS_PATH, load_shared_config  # noqa: E402
+from traffic_env import make_traffic_env  # noqa: E402
 
 ACTION_MAP = ["N", "E", "S", "W"]
 DEFAULT_OUT = Path(__file__).resolve().parent / "exports" / "policy.json"
@@ -38,7 +40,7 @@ with open(SETTINGS_PATH, "rb") as _f:
 OBS_SCALE = {
     "queue": float(_CFG["toy"]["queue_scale"]),
     "wait": float(_CFG["toy"]["wait_scale"]),
-    "max_green_s": float(_CFG["toy"]["max_green_s"]),
+    "max_green_s": float(load_shared_config()[1]["max_green_s"]),
 }
 
 
@@ -152,10 +154,10 @@ def _model_scores(model: PPO, obs: np.ndarray) -> np.ndarray:
         return model.policy.get_distribution(tensor).distribution.logits.cpu().numpy()[0]
 
 
-def check_policy(model: PPO, policy: dict, scales: list[float], seeds: list[int],
+def check_policy(model: PPO, policy: dict, episodes: list[tuple[str, float, int]],
                  random_obs: int = RANDOM_CHECK_OBS, env=None) -> dict:
     """Compare the exported policy with the model. Returns counts and the largest score gap."""
-    env = env if env is not None else make_toy_env()
+    env = env if env is not None else make_traffic_env()
     decisions = agree = 0
     max_score_gap = 0.0
 
@@ -167,17 +169,15 @@ def check_policy(model: PPO, policy: dict, scales: list[float], seeds: list[int]
         max_score_gap = max(max_score_gap, float(np.max(np.abs(model_scores - ours))))
         return int(np.argmax(model_scores)), int(np.argmax(ours))
 
-    for scale in scales:
-        for seed in seeds:
-            env.set_demand_scale(scale)
-            obs, _ = env.reset(seed=seed)
-            truncated = False
-            while not truncated:
-                model_choice, our_choice = compare(obs)
-                decisions += 1
-                agree += model_choice == our_choice
-                # The model drives the episode, so the check sees the states it actually reaches.
-                obs, _, _, truncated, _ = env.step(model_choice)
+    for scenario, scale, seed in episodes:
+        obs, _ = env.reset(seed=seed, options={"scenario": scenario, "demand_scale": scale})
+        truncated = False
+        while not truncated:
+            model_choice, our_choice = compare(obs)
+            decisions += 1
+            agree += model_choice == our_choice
+            # The model drives the episode, so the check sees the states it actually reaches.
+            obs, _, _, truncated, _ = env.step(model_choice)
 
     rng = np.random.default_rng(0)
     for obs in rng.uniform(0.0, 3.0, size=(random_obs, OBS_SIZE)).astype(np.float32):
@@ -210,14 +210,7 @@ def main() -> None:
 
     # Check the file that was written, not the in-memory dict.
     policy = load_policy(out_path)
-    with open(SETTINGS_PATH, "rb") as f:
-        eval_cfg = tomllib.load(f)["eval"]
-    result = check_policy(
-        model,
-        policy,
-        scales=[float(s) for s in eval_cfg["demand_scales"]],
-        seeds=[int(s) for s in eval_cfg["seeds"]],
-    )
+    result = check_policy(model, policy, episodes=eval_episodes())
     ok = result["agree"] == result["decisions"]
     print(
         f"Check: {result['agree']} of {result['decisions']} decisions match "
