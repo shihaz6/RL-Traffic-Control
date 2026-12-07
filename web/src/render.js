@@ -80,10 +80,20 @@ export function drawJunction(ctx, snap, geo) {
     ctx.lineWidth = 1.5;
     ctx.fillRect(bx, by, blockSize, blockSize);
     ctx.strokeRect(bx, by, blockSize, blockSize);
-    // Inner building footprint.
-    const pad = blockSize * 0.18;
-    ctx.fillStyle = 'rgba(30, 41, 59, 0.7)';
-    ctx.fillRect(bx + pad, by + pad, blockSize - 2 * pad, blockSize - 2 * pad);
+    // Inner building footprint + rooftop & lit-window details.
+    const pad = blockSize * 0.16;
+    const ix = bx + pad;
+    const iy = by + pad;
+    const iw = blockSize - 2 * pad;
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+    ctx.fillRect(ix, iy, iw, iw);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.strokeRect(ix + iw * 0.15, iy + iw * 0.15, iw * 0.7, iw * 0.7);
+    // Subtle lit rooftop/window accents.
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.fillRect(ix + iw * 0.25, iy + iw * 0.25, iw * 0.16, iw * 0.16);
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
+    ctx.fillRect(ix + iw * 0.58, iy + iw * 0.58, iw * 0.16, iw * 0.16);
   }
 
   // Arms (roads), junction box and markings.
@@ -130,22 +140,41 @@ export function drawJunction(ctx, snap, geo) {
   ctx.fillStyle = '#2a303c';
   ctx.fillRect(-STOP_LINE_M * scale, -STOP_LINE_M * scale, 2 * STOP_LINE_M * scale, 2 * STOP_LINE_M * scale);
 
-  // Signal lights, on the right-hand side of each arm (as seen by drivers).
+  // 3-bulb traffic light housings on the right-hand side of each arm.
   for (let a = 0; a < 4; a++) {
     const approachGreen = snap.green === a;
-    const colour = !approachGreen
-      ? SIGNAL_COLOR.all_red
-      : SIGNAL_COLOR[snap.phase] ?? SIGNAL_COLOR.all_red;
+    const active = !approachGreen ? 'all_red' : (snap.phase ?? 'all_red');
     ctx.save();
     ctx.rotate(ARM_ANGLE[a]);
     const x = (STOP_LINE_M + 3) * scale;
-    const y = (-road / 2 - 2.5) * scale;
-    ctx.shadowColor = colour;
-    ctx.shadowBlur = 18;
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    ctx.arc(x, y, Math.max(4.5, 1.2 * scale), 0, 2 * Math.PI);
-    ctx.fill();
+    const y = (-road / 2 - 2.6) * scale;
+    const r = Math.max(2.6, 0.45 * scale);
+    const gap = r * 2.3;
+    // Housing box
+    ctx.fillStyle = '#111827';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(x - r * 1.4, y - gap - r * 1.4, r * 2.8, gap * 2 + r * 2.8);
+    ctx.strokeRect(x - r * 1.4, y - gap - r * 1.4, r * 2.8, gap * 2 + r * 2.8);
+    // Red, Amber, Green bulbs
+    const bulbs = [
+      ['all_red', SIGNAL_COLOR.all_red, y - gap],
+      ['yellow', SIGNAL_COLOR.yellow, y],
+      ['green', SIGNAL_COLOR.green, y + gap],
+    ];
+    for (const [key, col, by] of bulbs) {
+      const on = active === key;
+      ctx.save();
+      if (on) {
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 14;
+      }
+      ctx.fillStyle = on ? col : 'rgba(255, 255, 255, 0.12)';
+      ctx.beginPath();
+      ctx.arc(x, by, r, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.restore();
   }
 
