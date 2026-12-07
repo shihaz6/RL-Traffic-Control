@@ -1,0 +1,6 @@
+# Python packages for Workstream 2 (RL training). Python 3.10 or newer.
+# Install: python3 -m venv .venv && .venv/bin/pip install -r rl/requirements.txt
+gymnasium>=1.0
+stable-baselines3>=2.3
+numpy
+pytest
