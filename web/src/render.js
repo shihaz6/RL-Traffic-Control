@@ -215,9 +215,16 @@ function drawVehicle(ctx, v, geo, scale) {
   const l = v.length * scale;
   ctx.fillStyle = KIND_COLOR[v.kind] ?? '#ffffff';
   ctx.fillRect(cx - l / 2, cy - w / 2, l, w);
-  // Lighter stripe at the front (the end nearest the centre).
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fillRect(cx - l / 2, cy - w / 2, Math.max(1, l * 0.18), w);
+  // Windshield near the front (the end nearest the centre).
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(cx - l * 0.34, cy - w * 0.36, Math.max(1.5, l * 0.16), w * 0.72);
+  // Brake lights at the rear when stopped or creeping.
+  if (v.speed < 0.5) {
+    ctx.fillStyle = '#ff3b5c';
+    const bw = Math.max(1.5, w * 0.22);
+    ctx.fillRect(cx + l / 2 - 2, cy - w / 2 + 1, 2, bw);
+    ctx.fillRect(cx + l / 2 - 2, cy + w / 2 - bw - 1, 2, bw);
+  }
   if (v.wait > LONG_WAIT_S) {
     ctx.strokeStyle = '#ef476f';
     ctx.lineWidth = 1.5;
