@@ -1,8 +1,5 @@
-//! Vehicle types, their settings, and the car-following rule (IDM).
-//!
-//! IDM = Intelligent Driver Model. It answers one question for each vehicle:
-//! "how hard should I accelerate or brake, given how far I am from the car in
-//! front and how fast it is going?"
+//! Vehicle types, their settings, the car-following rule (IDM) and the
+//! sideways "footprint" that lets motorcycles squeeze past slow traffic.
 
 use serde::Deserialize;
 
@@ -22,6 +19,14 @@ pub enum VehicleKind {
     HeavyGoods,
 }
 
+/// Which way a vehicle goes through the junction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Movement {
+    Left,
+    Straight,
+    Right,
+}
+
 /// The fixed settings of one vehicle type (read from config/default.toml).
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct VehicleSpec {
@@ -36,11 +41,13 @@ pub struct VehicleSpec {
     pub min_gap: f64,
     /// Top speed, km/h.
     pub max_speed_kmh: f64,
-    /// PLACEHOLDER: width in metres. Used for lateral moves from milestone 2.
+    /// Whether this type may squeeze past slower traffic through gaps.
+    pub filters: bool,
+    /// PLACEHOLDER: width in metres. Sets the sideways footprint.
     pub width: f64,
     /// PLACEHOLDER: desired time gap to the car in front, seconds (IDM's T).
     pub time_headway: f64,
-    /// PLACEHOLDER: driver randomness, 0 = perfect. Used from milestone 2.
+    /// PLACEHOLDER: driver randomness, 0 = perfect. Not used yet.
     pub imperfection: f64,
 }
 
@@ -57,17 +64,37 @@ impl VehicleSpec {
 pub struct Vehicle {
     pub id: u32,
     pub spec: VehicleSpec,
-    /// Position of the FRONT bumper, metres from the start of the lane.
+    pub movement: Movement,
+    /// Position of the FRONT bumper, metres from the start of the approach.
     pub x: f64,
+    /// Sideways offset from the lane centre, metres (positive = left).
+    pub y: f64,
     /// Speed, metres per second.
     pub v: f64,
+    /// Position at which the vehicle has finished its route and leaves.
+    pub exit_x: f64,
+    /// Simulation time when the vehicle arrived at the approach.
+    pub arrived_at: f64,
+    /// How long (seconds) this vehicle has been almost stopped.
+    pub stopped_for: f64,
 }
 
 impl Vehicle {
-    /// Position of the REAR bumper. The vehicle body covers [rear, x].
+    /// Position of the REAR bumper. The body covers [rear, x].
     pub fn rear(&self) -> f64 {
         self.x - self.spec.length
     }
+
+    /// True if this vehicle and `other` sit side by side (their sideways
+    /// footprints overlap). Only vehicles side by side can block each other.
+    pub fn side_by_side_with(&self, other: &Vehicle) -> bool {
+        lateral_overlap(self.y, self.spec.width, other.y, other.spec.width)
+    }
+}
+
+/// True if two sideways footprints (centre `y`, width `w`) overlap.
+pub fn lateral_overlap(y1: f64, w1: f64, y2: f64, w2: f64) -> bool {
+    (y1 - y2).abs() < (w1 + w2) / 2.0
 }
 
 /// IDM acceleration in m/s^2.
@@ -76,6 +103,7 @@ impl Vehicle {
 /// * `leader`: `None` if the road ahead is empty. Otherwise
 ///   `Some((gap, leader_speed))` where `gap` is the empty space in metres
 ///   between this vehicle's front bumper and the leader's rear bumper.
+///   A stop line counts as a leader with speed 0.
 ///
 /// Positive result = speed up. Negative = brake.
 pub fn idm_accel(spec: &VehicleSpec, v: f64, leader: Option<(f64, f64)>) -> f64 {
@@ -148,5 +176,12 @@ mod tests {
     fn desired_speed_converts_km_h_to_m_s() {
         let spec = car();
         assert!((spec.desired_speed() - 55.0 / 3.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn side_by_side_needs_overlapping_footprints() {
+        // Two cars (1.8 m wide) one lane apart do not touch; half a lane does.
+        assert!(!lateral_overlap(0.0, 1.8, 3.5, 1.8));
+        assert!(lateral_overlap(0.0, 1.8, 1.0, 1.8));
     }
 }
