@@ -1,0 +1,15 @@
+[package]
+name = "traffic_py"
+version = "0.1.0"
+edition = "2021"
+description = "Python bindings (PyO3) for traffic_core: the real traffic environment for RL"
+
+# cdylib: the Python extension module. Built with maturin, see README.
+[lib]
+name = "traffic_py"
+crate-type = ["cdylib"]
+
+[dependencies]
+traffic_core = { path = "../../core" }
+# abi3-py310: one compiled module works on Python 3.10 and every later version.
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
