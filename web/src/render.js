@@ -14,6 +14,10 @@
 // Distance from the junction centre to each stop line, metres.
 export const STOP_LINE_M = 8;
 
+// Metres from the centre to the edge of the default ("fit") view. The view
+// is then scaled to the canvas, so it fills whatever size the panel is.
+export const FIT_EXTENT_M = 60;
+
 // Vehicle colours by type. Exported so the page can draw a legend.
 export const KIND_COLOR = {
   motorcycle: '#f2c94c',
@@ -41,12 +45,13 @@ const LONG_WAIT_S = 60;
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} snap   parsed JSON snapshot from the simulator
  * @param {object} geo    { approach_length_m, lane_width_m }
+ * @param {object} [view] { zoom: 1 = fit, panX, panY: canvas pixels from the centre }
  */
-export function drawJunction(ctx, snap, geo) {
+export function drawJunction(ctx, snap, geo, view = { zoom: 1, panX: 0, panY: 0 }) {
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
   const extent = geo.approach_length_m + 12; // metres drawn from the centre to an arm's end
-  const scale = Math.min(W, H) / (2 * extent); // pixels per metre
+  const scale = (Math.min(W, H) / (2 * FIT_EXTENT_M)) * view.zoom; // pixels per metre
   const lw = geo.lane_width_m;
   const road = 4 * lw; // full road width in metres: two inbound and two outbound lanes
 
@@ -55,7 +60,7 @@ export function drawJunction(ctx, snap, geo) {
   ctx.fillRect(0, 0, W, H);
 
   ctx.save();
-  ctx.translate(W / 2, H / 2);
+  ctx.translate(W / 2 + view.panX, H / 2 + view.panY);
 
   // Arms (roads), junction box and markings.
   for (let a = 0; a < 4; a++) {
@@ -132,29 +137,11 @@ export function drawJunction(ctx, snap, geo) {
   ];
   ['N', 'E', 'S', 'W'].forEach((text, a) => ctx.fillText(text, labelAt[a][0], labelAt[a][1]));
 
-  // Vehicles waiting outside the junction are counted in the queue but are not
-  // drawn, so say how many there are at the far end of each arm.
+  // Queue badge beside each arm, on the kerb side of its inbound lanes.
   for (let a = 0; a < 4; a++) {
-    const outside = snap.approaches[a].outside;
-    if (!outside) continue;
-    // Position in the arm's frame, turned into screen coordinates so the text stays upright.
-    const along = (extent - 16) * scale;
-    const across = (road / 2 + 3) * scale;
-    const cos = Math.cos(ARM_ANGLE[a]);
-    const sin = Math.sin(ARM_ANGLE[a]);
-    const cx = cos * along - sin * across;
-    const cy = sin * along + cos * across;
-    const text = `+${outside} outside`;
-    ctx.save();
-    ctx.font = '600 11px system-ui, sans-serif';
-    const w = ctx.measureText(text).width + 10;
-    ctx.fillStyle = 'rgba(15, 18, 24, 0.9)';
-    ctx.fillRect(cx - w / 2, cy - 8, w, 16);
-    ctx.fillStyle = '#f2c94c';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, cy);
-    ctx.restore();
+    const approach = snap.approaches[a];
+    const [x, y] = armToScreen(a, STOP_LINE_M + 6, 2 * lw + 5, scale);
+    drawQueueBadge(ctx, x, y, approach.waiting, approach.outside);
   }
 
   // Vehicles.
@@ -163,6 +150,51 @@ export function drawJunction(ctx, snap, geo) {
   }
 
   ctx.restore();
+}
+
+// Screen offset (pixels from the junction centre) of a point given in an arm's frame.
+function armToScreen(a, x, y, scale) {
+  const c = Math.cos(ARM_ANGLE[a]);
+  const s = Math.sin(ARM_ANGLE[a]);
+  return [(x * c - y * s) * scale, (x * s + y * c) * scale];
+}
+
+// A large, upright number of vehicles waiting, with the count held outside.
+// Sized in screen pixels so it stays readable at every zoom level.
+function drawQueueBadge(ctx, x, y, waiting, outside) {
+  const w = 74;
+  const h = outside ? 60 : 46;
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 18, 24, 0.9)';
+  ctx.strokeStyle = '#262d3a';
+  ctx.lineWidth = 1;
+  roundRect(ctx, x - w / 2, y - h / 2, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e6e9ef';
+  ctx.font = '700 24px system-ui, sans-serif';
+  ctx.fillText(String(waiting), x, y - (outside ? 11 : 8));
+  ctx.fillStyle = '#8a93a6';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText('waiting', x, y + (outside ? 4 : 8));
+  if (outside) {
+    ctx.fillStyle = '#f2c94c';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText(`+${outside} outside`, x, y + 19);
+  }
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
 
 function drawVehicle(ctx, v, geo, scale) {
