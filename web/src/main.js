@@ -29,7 +29,7 @@ let frameCount = 0;
 async function main() {
   await init();
   cfg = JSON.parse(config_json());
-  geo = { approach_length_m: cfg.approach_length_m, lane_width_m: cfg.lane_width_m };
+  geo = { approach_length_m: cfg.approach_length_m, lane_width_m: cfg.lane_width_m, signal: cfg.signal };
   populateControls();
   bindControls();
   buildPanels();
