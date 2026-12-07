@@ -242,10 +242,18 @@ fn driver_variation_differs_between_seeds_and_repeats_within_a_seed() {
     assert_ne!(a, driver_values(2), "different seeds must give different drivers");
 
     // Drivers really do differ from one another, and stay within the config's imperfection.
-    let imperfection = Config::default_config().vehicle.iter().find(|s| s.kind == VehicleKind::Car).unwrap().imperfection;
-    let cars_spread = a.iter().any(|d| d.abs() > 0.01);
-    assert!(cars_spread, "drivers should vary");
-    assert!(a.iter().all(|d| d.abs() <= 0.1 + 1e-12 && imperfection == 0.1), "deviation outside imperfection range");
+    // Every driver's deviation must stay within the car's configured imperfection.
+    let imperfection = Config::default_config()
+        .vehicle
+        .iter()
+        .find(|s| s.kind == VehicleKind::Car)
+        .unwrap()
+        .imperfection;
+    assert!(a.iter().any(|d| d.abs() > 0.01), "drivers should vary");
+    assert!(
+        a.iter().all(|d| d.abs() <= imperfection + 1e-12),
+        "a deviation exceeds the configured imperfection {imperfection}"
+    );
 }
 
 #[test]
