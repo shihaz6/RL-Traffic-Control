@@ -1,19 +1,18 @@
 # ---------------------------------------------------------------------------
-# Settings for Workstream 2 (RL training). Temporary home: the team brief says
-# all numbers should live in config/default.toml. Move these sections there
-# once the group agrees (changing config/ affects everyone).
+# RL-only settings for Workstream 2 (toy environment and PPO training).
+#
+# Signal timings and the safety layer (yellow, all-red, min/max green, max wait)
+# are NOT here. They live in config/default.toml [signal], which the Rust core
+# also reads. Putting them here would let the two drift apart, and rl/toy_env.py
+# refuses to start if they appear in this file.
 # ---------------------------------------------------------------------------
 
 [toy]
-# Toy environment: a stand-in for the real Rust-backed environment until
-# Workstream 1 delivers it. Dynamics are deliberately simple.
-decision_interval_s = 5.0       # one decision every 5 simulated seconds
+# Toy environment: a development stand-in until the real environment is available
+# through the Python bridge. Dynamics are deliberately simple.
+decision_interval_s = 5.0       # one agent decision every 5 simulated seconds
 episode_s = 3600.0              # 1 simulated hour
-amber_allred_s = 5.0            # lost time when the green switches (amber + all-red)
-min_green_s = 7.0               # SAFETY: green cannot end sooner than this
-max_green_s = 60.0              # SAFETY: green must end by this if another approach waits
-max_wait_s = 90.0               # SAFETY: an approach waiting this long is served next
-discharge_veh_per_s = 0.5       # vehicles that leave per second while green (1,800 veh/h)
+discharge_veh_per_s = 0.5       # vehicles that leave per second while green (1,800 veh/h, close to the Rust measured 1,831)
 demand_veh_per_hour = [300.0, 300.0, 300.0, 300.0]   # North, East, South, West
 
 # Scaling for observations (so inputs are roughly 0 to 1).
