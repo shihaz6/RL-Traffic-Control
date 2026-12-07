@@ -114,8 +114,10 @@ export function drawJunction(ctx, snap, geo, view = { zoom: 1, panX: 0, panY: 0 
   }
 
   // Signal and badge last, so a vehicle never covers a signal or a count.
+  // The visible canvas, in the same coordinates as the drawing above.
+  const box = { x0: -W / 2 - view.panX, x1: W / 2 - view.panX, y0: -H / 2 - view.panY, y1: H / 2 - view.panY };
   for (let a = 0; a < 4; a++) {
-    drawApproachMarker(ctx, a, snap, geo, scale);
+    drawApproachMarker(ctx, a, snap, geo, scale, box);
   }
 
   ctx.restore();
@@ -135,20 +137,21 @@ function signalState(snap, a, signal) {
   if (snap.green !== a) return { colour: SIGNAL_COLOR.red, text: 'red' };
   const t = snap.time_in_phase;
   if (snap.phase === 'green') {
-    // The controller may end green earlier, so this is the most it can last.
-    return { colour: SIGNAL_COLOR.green, text: `green: up to ${Math.max(0, signal.max_green_s - t).toFixed(0)} s left` };
+    // The controller may end green earlier, so this is the most it can last (≤).
+    return { colour: SIGNAL_COLOR.green, text: `green ≤${Math.max(0, signal.max_green_s - t).toFixed(0)} s` };
   }
   if (snap.phase === 'yellow') {
-    return { colour: SIGNAL_COLOR.yellow, text: `amber: ${Math.max(0, signal.yellow_s - t).toFixed(0)} s left` };
+    return { colour: SIGNAL_COLOR.yellow, text: `amber ${Math.max(0, signal.yellow_s - t).toFixed(0)} s` };
   }
-  return { colour: SIGNAL_COLOR.red, text: `all red: ${Math.max(0, signal.all_red_s - t).toFixed(0)} s left` };
+  return { colour: SIGNAL_COLOR.red, text: `all red ${Math.max(0, signal.all_red_s - t).toFixed(0)} s` };
 }
 
 // One marker per arm, at its own stop line on the kerb side the drivers see
 // (the left, in left-hand traffic): a signal lamp, and beside it a badge with
 // the arm letter, the signal state, the vehicles waiting and any held outside.
 // Sized in screen pixels, so it stays readable at every zoom level.
-function drawApproachMarker(ctx, a, snap, geo, scale) {
+// `box` is the visible canvas in the same coordinates (pixels from the centre).
+function drawApproachMarker(ctx, a, snap, geo, scale, box) {
   const lw = geo.lane_width_m;
   const approach = snap.approaches[a];
   const state = signalState(snap, a, geo.signal);
@@ -160,18 +163,52 @@ function drawApproachMarker(ctx, a, snap, geo, scale) {
   ctx.arc(lx, ly, Math.max(4, 0.9 * scale), 0, 2 * Math.PI);
   ctx.fill();
 
-  // Badge in the corner beside the arm: it starts at the lamp, runs outward
-  // along the arm and sits just outside the kerb, so it never covers a road.
+  // Each line is short; the box is sized to the widest, so no text is cut.
+  const lines = [
+    { text: `${ARM_LETTER[a]} ${state.text}`, font: '600 13px system-ui, sans-serif', colour: state.colour, lh: 18 },
+    { text: String(approach.waiting), font: '700 26px system-ui, sans-serif', colour: '#e6e9ef', lh: 30 },
+    { text: 'waiting', font: '12px system-ui, sans-serif', colour: '#8a93a6', lh: 15 },
+  ];
+  if (approach.outside) {
+    lines.push({ text: `+${approach.outside} outside`, font: '600 12px system-ui, sans-serif', colour: '#f2c94c', lh: 15 });
+  }
+  let textW = 0;
+  for (const line of lines) {
+    ctx.font = line.font;
+    textW = Math.max(textW, ctx.measureText(line.text).width);
+  }
+  const pad = 10;
+  const w = Math.ceil(textW + 2 * pad);
+  const h = 8 + lines.reduce((sum, line) => sum + line.lh, 0) + 6;
+
+  // Where the badge goes. Preferred: beside the lamp, outward along the arm,
+  // on the kerb side (the corner). If that would leave the canvas, flip it to
+  // the other side of the arm, then to the inner side. Last resort: clamp it.
   const [ox, oy] = armToScreen(a, 1, 0, 1); // outward along the arm
   const [kx, ky] = armToScreen(a, 0, 1, 1); // across the arm, to the kerb side
-  ctx.font = '11px system-ui, sans-serif';
-  const top = `${ARM_LETTER[a]} · ${state.text}`;
-  const w = Math.max(96, ctx.measureText(top).width + 16);
-  const h = approach.outside ? 60 : 44;
-  const alongExtent = Math.abs(ox) * w + Math.abs(oy) * h;
-  const kerbExtent = Math.abs(kx) * w + Math.abs(ky) * h;
-  const cx = lx + ox * (alongExtent / 2) + kx * (kerbExtent / 2 + 6);
-  const cy = ly + oy * (alongExtent / 2) + ky * (kerbExtent / 2 + 6);
+  const along = Math.abs(ox) * w + Math.abs(oy) * h;
+  const across = Math.abs(kx) * w + Math.abs(ky) * h;
+  const gap = 6;
+  const margin = 4;
+  const fits = (cx, cy) =>
+    cx - w / 2 >= box.x0 + margin && cx + w / 2 <= box.x1 - margin &&
+    cy - h / 2 >= box.y0 + margin && cy + h / 2 <= box.y1 - margin;
+  let cx = null;
+  let cy = null;
+  for (const [s1, s2] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const tx = lx + s1 * ox * (along / 2) + s2 * kx * (across / 2 + gap);
+    const ty = ly + s1 * oy * (along / 2) + s2 * ky * (across / 2 + gap);
+    if (fits(tx, ty)) {
+      cx = tx;
+      cy = ty;
+      break;
+    }
+  }
+  if (cx === null) {
+    // No placement fits (the canvas is very small): keep it on the canvas.
+    cx = Math.min(Math.max(lx, box.x0 + margin + w / 2), box.x1 - margin - w / 2);
+    cy = Math.min(Math.max(ly, box.y0 + margin + h / 2), box.y1 - margin - h / 2);
+  }
 
   ctx.fillStyle = 'rgba(15, 18, 24, 0.92)';
   ctx.strokeStyle = '#262d3a';
@@ -182,18 +219,12 @@ function drawApproachMarker(ctx, a, snap, geo, scale) {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = state.colour;
-  ctx.fillText(top, cx, cy - h / 2 + 12);
-  ctx.fillStyle = '#e6e9ef';
-  ctx.font = '700 22px system-ui, sans-serif';
-  ctx.fillText(String(approach.waiting), cx - 14, cy + 2);
-  ctx.fillStyle = '#8a93a6';
-  ctx.font = '11px system-ui, sans-serif';
-  ctx.fillText('waiting', cx + 22, cy + 2);
-  if (approach.outside) {
-    ctx.fillStyle = '#f2c94c';
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.fillText(`+${approach.outside} outside`, cx, cy + h / 2 - 10);
+  let y = cy - h / 2 + 8;
+  for (const line of lines) {
+    ctx.font = line.font;
+    ctx.fillStyle = line.colour;
+    ctx.fillText(line.text, cx, y + line.lh / 2);
+    y += line.lh;
   }
   ctx.restore();
 }
