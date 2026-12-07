@@ -60,6 +60,8 @@ class ToyJunctionEnv(gym.Env):
         self.queue_scale = float(cfg["queue_scale"])
         self.wait_scale = float(cfg["wait_scale"])
         self.reward_scale = float(cfg["reward_scale"])
+        self.reward_mode = str(cfg.get("reward_mode", "queue"))
+        self.switch_penalty = float(cfg.get("switch_penalty", 0.0))
 
         self.n_steps = int(round(self.episode_s / self.dt))
 
@@ -113,7 +115,17 @@ class ToyJunctionEnv(gym.Env):
         self.step_count += 1
         self.total_queue_seconds += self.queue.sum() * dt
 
-        reward = -float(self.queue.sum()) * self.reward_scale
+        if self.reward_mode == "queue":
+            reward = -float(self.queue.sum()) * self.reward_scale
+        elif self.reward_mode == "queue_seconds":
+            # Matches the evaluation metric: vehicle-seconds spent queued.
+            reward = -float(self.queue.sum()) * dt * self.reward_scale
+        else:
+            raise ValueError(f"unknown reward_mode {self.reward_mode!r}")
+        if switch_to is not None:
+            # Each switch costs lost time; penalise it so the agent does not
+            # switch more often than the queues justify.
+            reward -= self.switch_penalty
         truncated = self.step_count >= self.n_steps
         info = {
             "served": float(self.total_served),
