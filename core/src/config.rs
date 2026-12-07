@@ -17,6 +17,8 @@ const DEFAULT_TOML: &str = include_str!("../../config/default.toml");
 pub struct Config {
     pub sim: SimConfig,
     pub demand: DemandConfig,
+    pub junction: JunctionConfig,
+    pub signal: SignalConfig,
     /// One entry per vehicle type, written as `[[vehicle]]` in the TOML file.
     pub vehicle: Vec<VehicleSpec>,
 }
@@ -28,15 +30,13 @@ pub struct SimConfig {
     pub dt: f64,
     /// Random seed. Same seed = identical run.
     pub seed: u64,
-    /// Length of the lane in metres (milestone 1).
-    pub lane_length_m: f64,
 }
 
 /// How many vehicles arrive, and of which types.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DemandConfig {
-    /// Average arrivals per hour.
-    pub rate_veh_per_hour: f64,
+    /// Arrivals per hour at each approach: North, East, South, West.
+    pub rates_veh_per_hour: [f64; 4],
     /// Share of each vehicle type among arrivals.
     pub mix: Vec<MixEntry>,
 }
@@ -46,6 +46,42 @@ pub struct DemandConfig {
 pub struct MixEntry {
     pub kind: VehicleKind,
     pub weight: f64,
+}
+
+/// Junction geometry and turning rules.
+#[derive(Debug, Clone, Deserialize)]
+pub struct JunctionConfig {
+    /// Length of the inbound road from entry to stop line, metres.
+    pub approach_length_m: f64,
+    /// Width of each lane, metres.
+    pub lane_width_m: f64,
+    /// Distance from the stop line to the exit for each movement, metres.
+    pub box_left_m: f64,
+    pub box_straight_m: f64,
+    pub box_right_m: f64,
+    /// Share of vehicles turning left, going straight, turning right.
+    pub share_left: f64,
+    pub share_straight: f64,
+    pub share_right: f64,
+    /// Sideways speed when filtering, m/s (placeholder).
+    pub lateral_speed_mps: f64,
+    /// Filtering only happens when the slow vehicle is slower than this, km/h.
+    pub filter_speed_kmh: f64,
+    /// Filtering only happens when the slow vehicle is this close, metres.
+    pub filter_range_m: f64,
+}
+
+/// Traffic light timings and safety limits, all in seconds.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SignalConfig {
+    pub yellow_s: f64,
+    pub all_red_s: f64,
+    /// A green phase can never end before this.
+    pub min_green_s: f64,
+    /// A green phase must end by this if another approach is waiting.
+    pub max_green_s: f64,
+    /// An approach waiting this long is served next, whatever the controller asks.
+    pub max_wait_s: f64,
 }
 
 impl Config {
@@ -70,6 +106,7 @@ mod tests {
         let config = Config::default_config();
         assert!((config.sim.dt - 0.1).abs() < 1e-12);
         assert_eq!(config.vehicle.len(), 9, "one preset per vehicle type");
+        assert_eq!(config.demand.rates_veh_per_hour.len(), 4);
     }
 
     #[test]
@@ -85,8 +122,17 @@ mod tests {
     }
 
     #[test]
-    fn mix_weights_are_positive() {
+    fn mix_and_turn_shares_are_positive() {
         let config = Config::default_config();
         assert!(config.demand.mix.iter().all(|m| m.weight > 0.0));
+        let j = &config.junction;
+        assert!(j.share_left + j.share_straight + j.share_right > 0.0);
+    }
+
+    #[test]
+    fn signal_safety_limits_are_consistent() {
+        let s = Config::default_config().signal;
+        assert!(s.min_green_s <= s.max_green_s);
+        assert!(s.max_green_s <= s.max_wait_s, "a starved approach is served after max green at the latest");
     }
 }
