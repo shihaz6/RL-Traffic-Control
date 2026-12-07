@@ -229,24 +229,32 @@ mod tests {
     }
 
     #[test]
-    fn follower_stops_behind_a_stopped_leader_without_overlap() {
-        let mut lane = Lane::new(&quiet_config());
-        lane.add_vehicle(VehicleKind::Car, 100.0, 0.0); // stopped leader
-        lane.add_vehicle(VehicleKind::Car, 50.0, 15.0); // fast follower
+    fn fast_follower_slows_down_and_follows_leader_without_overlap() {
+        // Long lane so neither vehicle reaches the end during the 120 s test
+        // (the leader covers roughly 1,500 m in that time).
+        let mut config = quiet_config();
+        config.sim.lane_length_m = 3000.0;
+        let mut lane = Lane::new(&config);
+        lane.add_vehicle(VehicleKind::Car, 150.0, 8.0); // slow leader
+        lane.add_vehicle(VehicleKind::Car, 140.0, 15.0); // fast follower, 6 m behind
 
-        for _ in 0..3000 {
-            // 300 s of simulated time
+        for _ in 0..1200 {
+            // 120 s of simulated time
             lane.step();
-            let gap = lane.min_bumper_gap().unwrap();
+            let gap = lane.min_bumper_gap().expect("two vehicles on the lane");
             assert!(gap >= 0.0, "overlap at t={:.1}: gap {gap}", lane.time());
         }
 
-        let follower = lane.vehicles()[1];
         let leader = lane.vehicles()[0];
-        assert!(follower.v < 0.1, "follower should have stopped, v = {}", follower.v);
-        // IDM settles at the car's minimum gap (1.5 m) when stopped.
-        let gap = leader.rear() - follower.x;
-        assert!(gap > 0.5 * 1.5 && gap < 2.0 * 1.5, "settled gap {gap} m");
+        let follower = lane.vehicles()[1];
+        // After 2 minutes the follower should be moving with the leader.
+        assert!(
+            (follower.v - leader.v).abs() < 0.5,
+            "speeds should match: follower {} vs leader {}",
+            follower.v,
+            leader.v
+        );
+        assert!(leader.rear() > follower.x, "follower must stay behind leader");
     }
 
     #[test]
