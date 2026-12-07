@@ -102,12 +102,29 @@ canvas.junction.dragging { cursor: grabbing; }
   line-height: 1.5;
 }
 
+.kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kpis b { color: var(--text); font-weight: 650; }
+
 .banner {
   min-height: 1.4em;
   margin: 12px 0;
   text-align: center;
   color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
+.banner .big { font-size: 22px; font-weight: 700; color: var(--accent); }
+.banner .small { color: var(--muted); font-size: 14px; }
 
 .charts {
   display: grid;
