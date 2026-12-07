@@ -2,21 +2,28 @@
 
 `traffic_py` is the real junction simulator (the Rust core) as a Python module.
 It is built with PyO3 and maturin, using the **abi3** stable ABI. One built wheel
-works on Python 3.10 and every later version, on Windows and Linux.
+works on Python 3.10 and every later version.
 
 The Gymnasium environment that uses it is `rl/traffic_env.py`.
 
 ## Requirements
 
-* Python 3.10 or newer.
-* Rust (stable) with the default toolchain. Install from https://rustup.rs.
+* Python 3.10 or newer. Check with `python --version`.
+* Rust (stable) with the default toolchain. Install from https://rustup.rs. Check
+  with `cargo --version`. **If `cargo` is not found after installing Rust, open a
+  new terminal first.** On Windows you can also add `%USERPROFILE%\.cargo\bin` to
+  `PATH` for the current PowerShell session:
+  `$env:Path = "$env:USERPROFILE\.cargo\bin;" + $env:Path`
 * On Windows: the Microsoft C++ Build Tools (needed by Rust's linker). Rust
   shows an error with the install link if they are missing.
 * On Linux: a C compiler (`build-essential` on Debian and Ubuntu).
+* On macOS: the command-line tools (`xcode-select --install`). See the macOS section.
 
 ## Windows (plain venv, PowerShell)
 
-Run from the repository root:
+Run from the repository root. This was run from a fresh clone of the branch on
+2026-12-07 (Windows 11, Python 3.15, Rust 1.100): every step succeeded and
+`pytest rl/tests` gave 28 passed.
 
 ```powershell
 python -m venv .venv
@@ -25,16 +32,22 @@ python -m venv .venv
 .venv\Scripts\maturin build --release --manifest-path bindings\py\Cargo.toml --out wheels
 .venv\Scripts\python -m pip install --force-reinstall wheels\traffic_py-0.1.0-cp310-abi3-win_amd64.whl
 .venv\Scripts\python -c "import traffic_py; print(traffic_py.DECISION_S)"
+.venv\Scripts\python -m pytest rl\tests -q
 ```
 
-For development, `maturin develop --release --manifest-path bindings\py\Cargo.toml`
-(with the venv active) installs an editable build. Rebuild after changing `core/` or `bindings/py/`.
+The last line should print `5.0`, then the pytest summary.
+
+For development, activate the venv (`.venv\Scripts\Activate.ps1`) and run
+`maturin develop --release --manifest-path bindings\py\Cargo.toml`. It installs an
+editable build and needs the venv to be active. Rebuild after changing `core/` or
+`bindings/py/`.
 
 ## Linux, from a fresh clone
 
 ```bash
 git clone https://github.com/shihaz6/RL-Traffic-Control.git
 cd RL-Traffic-Control
+git checkout feat/train-prep     # or main, once this branch is merged
 
 # Rust (skip if `cargo --version` already works)
 curl https://sh.rustup.rs -sSf | sh -s -- -y
@@ -54,6 +67,39 @@ python3 -m venv .venv
 .venv/bin/python -m pytest rl/tests -q
 ```
 
+**Not tested yet.** This path has not been run on Linux. It is the first thing to
+check (see the pull request for the status of the Linux run).
+
+## macOS (untested on macOS)
+
+**Untested.** These commands follow the same steps as Windows and Linux. They have
+not been run on a Mac, on Apple Silicon or on Intel. The wheel name has a macOS
+platform tag, so the `*` in the install line matches the Mac's own tag.
+
+```bash
+# Apple Silicon (arm64) and Intel (x86_64) use the same commands.
+xcode-select --install                 # command-line tools: the C linker
+
+# Rust
+curl https://sh.rustup.rs -sSf | sh -s -- -y
+. "$HOME/.cargo/env"
+
+# From the repository root
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r rl/requirements.txt "maturin>=1.5,<2.0"
+
+# Release build, abi3 (one wheel for Python 3.10 and later)
+.venv/bin/maturin build --release --manifest-path bindings/py/Cargo.toml --out wheels
+.venv/bin/python -m pip install --force-reinstall wheels/traffic_py-0.1.0-cp310-abi3-macosx_*.whl
+.venv/bin/python -c "import traffic_py; print(traffic_py.DECISION_S)"
+.venv/bin/python -m pytest rl/tests -q
+```
+
+macOS starts worker processes with `spawn`, as Windows does. `rl/tests/test_spawn.py`
+creates and steps the real environment in spawned workers. It is the test to read first
+on a Mac.
+
 ## Google Colab (not tested here)
 
 Colab has Python but not Rust, so install Rust first. Run each line in its own cell,
@@ -70,7 +116,7 @@ or chain them in one cell with `!`:
 ```
 
 Because the build compiles Rust, the first build takes several minutes on Colab.
-This path has not been run; it is the next thing to check once the bridge is reviewed.
+This path has not been run.
 
 ## Using it
 
@@ -88,4 +134,4 @@ The full state layout is in `docs/interfaces.md`.
 ## Tests
 
 * Rust: `cargo test --manifest-path core/Cargo.toml` (core), `cargo test --manifest-path bindings/wasm/Cargo.toml` (web).
-* Python, from the repository root: `pytest rl/tests`. These need `traffic_py` installed in the active environment.
+* Python, from the repository root: `pytest rl/tests`. These need `traffic_py` installed in the active environment. Without it, the bridge tests are skipped and the output says so.
