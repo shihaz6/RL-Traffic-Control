@@ -5,6 +5,10 @@
 //! and a Python module (milestone 5).
 
 pub mod config;
+pub mod controller;
+pub mod junction;
 pub mod lane;
 pub mod rng;
+pub mod sensor;
+pub mod signal;
 pub mod vehicle;
