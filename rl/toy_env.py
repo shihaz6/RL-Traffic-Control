@@ -55,7 +55,8 @@ class ToyJunctionEnv(gym.Env):
         self.max_green = float(cfg["max_green_s"])
         self.max_wait = float(cfg["max_wait_s"])
         self.discharge = float(cfg["discharge_veh_per_s"])
-        self.rates_per_s = np.asarray(cfg["demand_veh_per_hour"], dtype=float) / 3600.0
+        self.base_rates_per_s = np.asarray(cfg["demand_veh_per_hour"], dtype=float) / 3600.0
+        self.rates_per_s = self.base_rates_per_s.copy()
         self.queue_scale = float(cfg["queue_scale"])
         self.wait_scale = float(cfg["wait_scale"])
         self.reward_scale = float(cfg["reward_scale"])
@@ -123,6 +124,10 @@ class ToyJunctionEnv(gym.Env):
         return self._obs(), reward, False, truncated, info
 
     # ----- helpers ---------------------------------------------------------
+
+    def set_demand_scale(self, scale: float) -> None:
+        """Set arrivals to `scale` times the base demand (takes effect next step)."""
+        self.rates_per_s = self.base_rates_per_s * float(scale)
 
     def _resolve_switch(self, action: int) -> int | None:
         """Return the approach to switch to this step, or None to keep green.
