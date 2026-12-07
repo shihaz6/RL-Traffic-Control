@@ -3,8 +3,13 @@
 // Each approach ("arm") is drawn in its own rotated frame. In that frame:
 //   x = metres outward from the junction centre (towards the arm's far end),
 //   y = metres to the LEFT of a driver who is heading into the junction.
-// So lane 0 (left-turn lane) sits on the left (+y) and lane 1 on the right (-y),
-// as in left-hand traffic.
+//
+// Left-hand traffic. Each arm is a two-way road with the median at y = 0.
+//   inbound carriageway  y in [0, 2W]   (drivers heading into the junction)
+//     lane 0, the left-turn lane, is the kerb lane  at y = +1.5W
+//     lane 1, the right-turn lane, is next to median at y = +0.5W
+//   outbound carriageway y in [-2W, 0]  (drawn, no traffic is simulated on it)
+// W is the lane width in metres.
 
 // Distance from the junction centre to each stop line, metres.
 export const STOP_LINE_M = 8;
@@ -42,7 +47,8 @@ export function drawJunction(ctx, snap, geo) {
   const H = ctx.canvas.height;
   const extent = geo.approach_length_m + 12; // metres drawn from the centre to an arm's end
   const scale = Math.min(W, H) / (2 * extent); // pixels per metre
-  const road = 2 * geo.lane_width_m; // road width in metres (two lanes)
+  const lw = geo.lane_width_m;
+  const road = 4 * lw; // full road width in metres: two inbound and two outbound lanes
 
   ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = '#0f1218';
@@ -57,21 +63,38 @@ export function drawJunction(ctx, snap, geo) {
     ctx.rotate(ARM_ANGLE[a]);
     ctx.fillStyle = '#2a303c';
     ctx.fillRect(0, (-road / 2) * scale, extent * scale, road * scale);
-    // Centre line (dashed), from the box edge outwards.
-    ctx.strokeStyle = '#596274';
+    // Median (solid) between the two directions, from the box edge outwards.
+    ctx.strokeStyle = '#8a93a6';
     ctx.lineWidth = 1.5;
-    ctx.setLineDash([8, 8]);
     ctx.beginPath();
     ctx.moveTo(STOP_LINE_M * scale, 0);
     ctx.lineTo(extent * scale, 0);
     ctx.stroke();
+    // Dashed lane dividers: one between the two inbound lanes, one between the two outbound lanes.
+    ctx.strokeStyle = '#596274';
+    ctx.setLineDash([8, 8]);
+    for (const y of [lw, -lw]) {
+      ctx.beginPath();
+      ctx.moveTo(STOP_LINE_M * scale, y * scale);
+      ctx.lineTo(extent * scale, y * scale);
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
-    // Stop line.
+    // Kerb lines on both outer edges.
+    ctx.strokeStyle = '#4a5263';
+    ctx.lineWidth = 1;
+    for (const y of [road / 2, -road / 2]) {
+      ctx.beginPath();
+      ctx.moveTo(STOP_LINE_M * scale, y * scale);
+      ctx.lineTo(extent * scale, y * scale);
+      ctx.stroke();
+    }
+    // Stop line, across the inbound carriageway only.
     ctx.strokeStyle = '#e6e9ef';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(STOP_LINE_M * scale, (-road / 2) * scale);
-    ctx.lineTo(STOP_LINE_M * scale, (road / 2) * scale);
+    ctx.moveTo(STOP_LINE_M * scale, 0);
+    ctx.lineTo(STOP_LINE_M * scale, 2 * lw * scale);
     ctx.stroke();
     ctx.restore();
   }
@@ -143,12 +166,12 @@ export function drawJunction(ctx, snap, geo) {
 }
 
 function drawVehicle(ctx, v, geo, scale) {
-  const road = geo.lane_width_m;
+  const lw = geo.lane_width_m;
   // Front bumper is `q_front` metres outward from the centre. Negative inside the box.
   const qFront = STOP_LINE_M + (geo.approach_length_m - v.x);
   const qCentre = qFront + v.length / 2;
-  // Lane 0 is on the left (+y), lane 1 on the right (-y).
-  const lateral = (v.lane === 0 ? road / 2 : -road / 2) + v.y;
+  // Inbound lanes: lane 0 (kerb, left) at +1.5 W, lane 1 (median side) at +0.5 W.
+  const lateral = (v.lane === 0 ? 1.5 * lw : 0.5 * lw) + v.y;
 
   ctx.save();
   ctx.rotate(ARM_ANGLE[v.approach]);
