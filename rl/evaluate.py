@@ -9,19 +9,22 @@ Run from the repo root:
     .venv/bin/python rl/evaluate.py                       # baselines only
     .venv/bin/python rl/evaluate.py --model rl/checkpoints/ppo_toy_500000.zip
 
-Metrics per episode, from the simulator's own state (info["true"]):
-  avg_queue_veh : time-average number of vehicles waiting (queue-seconds / hour)
-  avg_delay_s   : average wait per served vehicle, queue-seconds / vehicles served.
-                  An approximation: it counts time in the queue, not time moving
-                  through the junction. It is not the Rust core's "avg delay"
-                  (core/examples/scenario_table.rs), so do not compare the two.
-  max_wait_s    : longest wait of any single vehicle during the episode
+Metrics per episode are the episode summary from the bridge (info["episode"] on
+the final step of TrafficEnv), the same definitions and the same code as the
+results table in README.md (see docs/interfaces.md, "Episode summary"):
+  avg_queue_veh : average sensor queue, vehicles, over every 0.1 s step
+  avg_delay_s   : average delay per served vehicle, seconds (Rust Stats)
+  max_wait_s    : worst sensor wait of any approach at any step, seconds
   served_veh    : vehicles that crossed the stop line
+
+Each run also writes a JSON file with traffic_py.engine_info(), so every number
+can be traced to the engine that produced it (--out, default rl/eval_results.json).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tomllib
 from pathlib import Path
@@ -59,22 +62,18 @@ def eval_episodes(
 
 def run_episode(env, policy: Policy, scenario: str, scale: float, seed: int) -> dict:
     obs, _ = env.reset(seed=seed, options={"scenario": scenario, "demand_scale": scale})
-    queue_seconds = 0.0
-    max_wait = 0.0
-    served = 0.0
     truncated = False
+    info = {}
     while not truncated:
         obs, _, _, truncated, info = env.step(policy(obs))
-        true = info["true"]
-        queue_seconds += true["queue_seconds"]
-        max_wait = max(max_wait, true["longest_wait_s"])
-        served = true["served"]
-    episode_s = env.n_steps * traffic_py.DECISION_S
+    # The final step carries the episode summary from the simulator (same code as
+    # the results table), so the baselines and PPO are measured identically.
+    ep = info["episode"]
     return {
-        "avg_queue_veh": queue_seconds / episode_s,
-        "avg_delay_s": queue_seconds / served if served > 0 else float("nan"),
-        "max_wait_s": max_wait,
-        "served_veh": float(served),
+        "avg_queue_veh": ep["avg_queue"],
+        "avg_delay_s": ep["avg_delay_s"],
+        "max_wait_s": ep["worst_wait_s"],
+        "served_veh": float(ep["served"]),
     }
 
 
@@ -136,6 +135,8 @@ def print_table(results: dict[str, list[dict]]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", action="append", default=[], help="PPO .zip to evaluate (repeatable)")
+    parser.add_argument("--out", type=str, default=str(Path(__file__).resolve().parent / "eval_results.json"),
+                        help="JSON file for the results and the engine_info")
     args = parser.parse_args()
 
     results: dict[str, list[dict]] = {
@@ -149,6 +150,24 @@ def main() -> None:
           f"{EVAL_SEEDS[0]}-{EVAL_SEEDS[-1]}, demand scales {EVAL_SCALES}")
     print("Values are mean ± std over all scenario and seed episodes at that demand level.\n")
     print_table(results)
+
+    record = {
+        "engine": traffic_py.engine_info(),
+        "scenarios": SCENARIOS,
+        "seeds": EVAL_SEEDS,
+        "demand_scales": EVAL_SCALES,
+        "controllers": {
+            name: {
+                "summary": {str(scale): {k: list(v) for k, v in summarise(
+                    [r for r in rows if r["demand_scale"] == scale]).items()} for scale in EVAL_SCALES},
+                "episodes": rows,
+            }
+            for name, rows in results.items()
+        },
+    }
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=1)
+    print(f"Wrote {args.out} (with engine_info).")
 
 
 if __name__ == "__main__":

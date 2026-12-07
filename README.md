@@ -12,8 +12,12 @@ traffic lights. No SUMO or other traffic engine is used.
 | 2. Full junction: signals with safety layer, mixed vehicles, turning, realism tests | Done |
 | 3. Fixed-timer and Max-Pressure baselines, scenarios, results table | Done |
 | 4. Web page (Rust core compiled to WebAssembly), compare mode | Done |
-| 5. Python module (`traffic_py`) and Gymnasium environment | In review (branch `feat/py-bridge`, PR open) |
-| 6. PPO training, policy export, comparison | Not started |
+| 5. Python module (`traffic_py`) and Gymnasium environment | Done (merged to `main`). Interface FINAL v1, see `docs/interfaces.md`; engine frozen as described in `docs/FROZEN.md` (tag not yet made) |
+| 6. PPO training, policy export, comparison | Code merged to `main` (`feat/rl-training`). **No trained policy yet**: the PPO results have not been produced |
+
+Next: train the first PPO policy on the real environment and record its results
+with `engine_info()`; check the test-vector files (see `docs/policy_test_vectors.md`);
+the web page's RL option stays off until a policy is loaded.
 
 ## What the core does now
 
@@ -191,8 +195,10 @@ Gymnasium environment with the 14-value observation in `docs/interfaces.md`.
 Build and run instructions for Windows, a fresh Linux clone, and Colab are in
 [`bindings/py/README.md`](bindings/py/README.md).
 
-Measured speed (one process, random actions): about 4,150 decisions per second,
-or about 208,000 simulation steps per second. A 720-decision episode takes 0.17 s.
+Measured speed, one process and through `SubprocVecEnv`, is in
+[`bindings/py/README.md`](bindings/py/README.md#speed-measured). One process runs about
+11,000 decisions per second on the test machine, and `SubprocVecEnv` on Windows is much
+slower (see that section).
 
 ## Folder layout
 
@@ -209,7 +215,12 @@ RL-Traffic-Control/
 ├── rl/                     Workstream 2: Gymnasium environments and PPO training
 │   ├── traffic_env.py      the real environment (Rust core through traffic_py)
 │   ├── toy_env.py          development stand-in environment
-│   └── tests/              environment checks and the toy/real parity check
+│   ├── baselines.py        fixed timer and Max-Pressure stand-ins (Python, observation only)
+│   ├── train_ppo.py        PPO training (Stable-Baselines3) on the real environment
+│   ├── export_policy.py    policy.json export, with a check against the model
+│   ├── evaluate.py         held-out evaluation; episode summaries and engine_info
+│   ├── bench_envs.py       speed of the environment, one process and SubprocVecEnv
+│   └── tests/              environment, parity, export, resume and bridge tests
 ├── web/                    the browser simulator (Vite, plain JavaScript, Canvas)
 │   ├── index.html          page layout and controls
 │   ├── src/main.js         frame loop, controls, compare mode
@@ -315,6 +326,6 @@ cargo run --release --example scenario_table
 
 ## Planned (later milestones)
 
-* WebAssembly build for the browser (`wasm-pack`), Python module (`maturin`).
-* Web page built with Vite, plain JavaScript and Canvas.
-* Training with Stable-Baselines3 (PPO).
+* A trained PPO policy, evaluated with `rl/evaluate.py --model ...`, recorded with `engine_info()`.
+* Policy test-vector checks (NumPy and JavaScript), see `docs/policy_test_vectors.md`.
+* The engine tag, and the `docs/FROZEN.md` table filled in after tagging (owner's decision).
