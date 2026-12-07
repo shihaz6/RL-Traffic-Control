@@ -38,13 +38,13 @@ export function drawChart(canvas, { title, series }) {
 
   // Title.
   ctx.fillStyle = '#e6e9ef';
-  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.font = '600 15px system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(title, PAD.left, 14);
 
   // Grid and value labels.
-  ctx.font = '11px system-ui, sans-serif';
+  ctx.font = '13px system-ui, sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (let i = 0; i <= 4; i++) {
@@ -88,7 +88,7 @@ export function drawChart(canvas, { title, series }) {
   }
   // Legend along the top right, one entry per series. Walk backwards so the
   // first series ends up leftmost.
-  ctx.font = '11px system-ui, sans-serif';
+  ctx.font = '13px system-ui, sans-serif';
   for (let i = legendItems.length - 2; i >= 0; i -= 2) {
     const text = legendItems[i];
     const color = legendItems[i + 1];
