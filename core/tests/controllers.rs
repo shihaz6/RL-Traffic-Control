@@ -77,10 +77,10 @@ fn safety_layer_overrides_max_pressure_when_its_choice_would_hold_forever() {
     // 60 s maximum green can only come from the safety layer. The new green
     // then appears after 3 s amber and 2 s all-red: 65 s.
     assert!((time - 65.0).abs() < 0.2, "new green at {time:.1} s, expected 60 s + 3 s amber + 2 s all-red");
-    assert!(
-        junction.observe().approaches[Approach::North.index()].queue > 0,
-        "North should still have had vehicles waiting when the safety layer switched"
-    );
+    // Count every North vehicle still on the approach, moving or not. (The
+    // sensor's queue counts only stopped vehicles, so it is not used here.)
+    let north_left: usize = (0..2).map(|l| junction.lane(Approach::North, l).vehicles().len()).sum();
+    assert!(north_left > 0, "North should still have had vehicles when the safety layer switched");
 }
 
 #[test]
