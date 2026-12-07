@@ -43,27 +43,47 @@
     </section>
 
     <main>
+      <div class="stage">
+      <div class="left">
       <section class="panels">
         <div class="panel" id="panelA">
-          <div class="ptitle" id="titleA"></div>
-          <canvas id="cvA" width="640" height="640"></canvas>
+          <div class="ptop">
+            <div class="ptitle" id="titleA"></div>
+            <div class="zoom">
+              <button data-zoom="out" data-panel="0" title="Zoom out">−</button>
+              <button data-zoom="fit" data-panel="0" title="Fit the junction to the panel">Fit</button>
+              <button data-zoom="in" data-panel="0" title="Zoom in">+</button>
+            </div>
+          </div>
+          <canvas class="junction" id="cvA" width="640" height="640"></canvas>
           <div class="stats" id="statsA"></div>
         </div>
         <div class="panel" id="panelB" hidden>
-          <div class="ptitle" id="titleB"></div>
-          <canvas id="cvB" width="640" height="640"></canvas>
+          <div class="ptop">
+            <div class="ptitle" id="titleB"></div>
+            <div class="zoom">
+              <button data-zoom="out" data-panel="1" title="Zoom out">−</button>
+              <button data-zoom="fit" data-panel="1" title="Fit the junction to the panel">Fit</button>
+              <button data-zoom="in" data-panel="1" title="Zoom in">+</button>
+            </div>
+          </div>
+          <canvas class="junction" id="cvB" width="640" height="640"></canvas>
           <div class="stats" id="statsB"></div>
         </div>
       </section>
 
       <p class="banner" id="banner"></p>
+      </div>
 
+      <div class="right">
       <section class="charts">
-        <canvas id="chDelay" width="620" height="260"></canvas>
-        <canvas id="chQueue" width="620" height="260"></canvas>
-        <canvas id="chApproach" width="620" height="260"></canvas>
-        <canvas id="chServed" width="620" height="260"></canvas>
+        <canvas id="chDelay" width="620" height="200"></canvas>
+        <canvas id="chQueue" width="620" height="200"></canvas>
+        <canvas id="chApproach" width="620" height="200"></canvas>
+        <canvas id="chServed" width="620" height="200"></canvas>
       </section>
+      </div>
+      </div>
 
       <section class="legend">
         <span><i class="sw" style="background:#f2c94c"></i>Motorcycle</span>
@@ -81,6 +101,14 @@
         Compare mode runs both controllers on the same seed. Arrivals are identical;
         only the signal differs. Vehicles drawn through the junction box go straight
         across it, so turns are shown as straight moves.
+      </p>
+      <p class="note">
+        <b>Queue</b> counts vehicles stopped or nearly stopped on each approach, plus
+        vehicles waiting outside to enter. Those outside are not drawn; the yellow
+        "+N outside" tag shows how many there are.
+        <b>Waiting</b> counts every vehicle queued and not yet across the stop line,
+        including slow-moving ones. A vehicle's wait starts when it first joins the
+        queue and keeps running until it crosses the stop line.
       </p>
     </main>
 

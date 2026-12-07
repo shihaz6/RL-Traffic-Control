@@ -1,7 +1,11 @@
 """PPO training on the toy environment (Workstream 2).
 
-Run from the repo root:
-    .venv/bin/python rl/train_ppo.py            # uses [train] in rl/settings.toml
+Run from the repo root.
+Windows (PowerShell or cmd):
+    .venv\Scripts\python rl\train_ppo.py            # uses [train] in rl/settings.toml
+    .venv\Scripts\python rl\train_ppo.py --timesteps 2000
+macOS or Linux:
+    .venv/bin/python rl/train_ppo.py
     .venv/bin/python rl/train_ppo.py --timesteps 2000
 
 Long runs (Colab) save a checkpoint every --checkpoint-every steps. If the

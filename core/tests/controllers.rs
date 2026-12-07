@@ -24,7 +24,7 @@ fn place_queue(junction: &mut Junction, config: &Config, approach: Approach, cou
             v: 0.0,
             exit_x: stop + config.junction.box_straight_m,
             arrived_at: 0.0,
-            stopped_for: 0.0,
+            queued_since: None,
         });
     }
 }

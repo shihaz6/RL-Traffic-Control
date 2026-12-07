@@ -1,0 +1,10 @@
+{
+  "description": "Simulate and compare traffic signal strategies at a Sri Lankan junction, helping university teams, clients, and investors see how AI can reduce delays.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

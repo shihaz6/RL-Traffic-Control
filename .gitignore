@@ -12,3 +12,6 @@ __pycache__/
 
 # RL training checkpoints (rl/train_ppo.py)
 rl/checkpoints/
+
+# Python wheels built with maturin (bindings/py/README.md)
+wheels/

@@ -86,12 +86,15 @@ impl SimState {
     /// Everything the page needs to draw one frame, as JSON.
     pub fn snapshot_json(&self) -> String {
         let obs = self.junction.observe();
+        let now = self.junction.time();
         let approaches: Vec<Value> = Approach::ALL
             .iter()
             .map(|a| {
                 let o = &obs.approaches[a.index()];
                 json!({
                     "queue": o.queue,
+                    "waiting": o.waiting,
+                    "outside": o.outside,
                     "max_wait": o.max_wait_s,
                     "total_wait": o.total_wait_s,
                     "since_green": o.time_since_green_s,
@@ -104,6 +107,7 @@ impl SimState {
             for lane in 0..2 {
                 for v in self.junction.lane(approach, lane).vehicles() {
                     vehicles.push(json!({
+                        "id": v.id,
                         "approach": approach.index(),
                         "lane": lane,
                         "x": v.x,
@@ -113,12 +117,13 @@ impl SimState {
                         "length": v.spec.length,
                         "width": v.spec.width,
                         "movement": movement_name(v.movement),
-                        "wait": v.stopped_for,
+                        "wait": v.queued_since.map_or(0.0, |since| now - since),
                     }));
                 }
             }
         }
 
+        let waiting_total: usize = obs.approaches.iter().map(|a| a.waiting).sum();
         let stats = self.junction.stats();
         json!({
             "time": obs.time,
@@ -131,6 +136,7 @@ impl SimState {
             "approaches": approaches,
             "vehicles": vehicles,
             "stats": {
+                "waiting": waiting_total,
                 "arrivals": stats.arrivals,
                 "served": stats.served,
                 "avg_delay": stats.average_delay_s(),
@@ -301,6 +307,32 @@ mod tests {
         assert_eq!(v["scenario"], "normal");
         assert!(v["stats"]["arrivals"].as_u64().unwrap() > 0);
         assert!(v["vehicles"].as_array().unwrap().iter().all(|car| car["x"].is_number()));
+    }
+
+    #[test]
+    fn queue_includes_vehicles_outside_and_the_page_can_see_them() {
+        // Heavy demand so that some vehicles wait outside the junction.
+        let mut state = SimState::new(3, "fixed", "peak", 1.5).unwrap();
+        let mut seen_outside = false;
+        for _ in 0..600 {
+            state.step(10);
+            let v = parsed(&state);
+            let on_road = v["vehicles"].as_array().unwrap().len() as u64;
+            let mut queue_total = 0u64;
+            let mut outside_total = 0u64;
+            for a in v["approaches"].as_array().unwrap() {
+                queue_total += a["queue"].as_u64().unwrap();
+                outside_total += a["outside"].as_u64().unwrap();
+                assert!(a["outside"].as_u64().unwrap() <= a["queue"].as_u64().unwrap());
+            }
+            if outside_total > 0 {
+                seen_outside = true;
+            }
+            // Every queued vehicle is either on the road or outside: the page must
+            // be able to account for each of them.
+            assert!(queue_total <= on_road + outside_total + 1, "queue {queue_total} road {on_road} outside {outside_total}");
+        }
+        assert!(seen_outside, "the test needs vehicles waiting outside");
     }
 
     #[test]
