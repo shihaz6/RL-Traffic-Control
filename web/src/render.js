@@ -208,29 +208,96 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawVehicle(ctx, v, geo, scale) {
+// Pose of a vehicle along its path through the junction. Positions are metres
+// from the junction centre, in screen coordinates.
+//
+// The path runs from the stop line of its own arm (distance s < 0 is still on
+// the approach), through the box along a curve, and out onto the outbound lane
+// of the arm it leaves by. Left and right turns curve through the box; straight
+// vehicles follow a line. The simulator does not give turning paths, so this is
+// drawing only, chosen from each vehicle's arm, lane and movement.
+function vehiclePath(v, geo) {
   const lw = geo.lane_width_m;
-  // Front bumper is `q_front` metres outward from the centre. Negative inside the box.
-  const qFront = STOP_LINE_M + (geo.approach_length_m - v.x);
-  const qCentre = qFront + v.length / 2;
-  // Inbound lanes: lane 0 (kerb, left) at +1.5 W, lane 1 (median side) at +0.5 W.
-  const lateral = (v.lane === 0 ? 1.5 * lw : 0.5 * lw) + v.y;
+  const a = v.approach;
+  const base = v.lane === 0 ? 1.5 * lw : 0.5 * lw; // inbound lane centre (left lane is the kerb lane)
+  const exitArm = v.movement === 'left' ? (a + 1) % 4 : v.movement === 'right' ? (a + 3) % 4 : (a + 2) % 4;
+  const dIn = [-Math.cos(ARM_ANGLE[a]), -Math.sin(ARM_ANGLE[a])]; // driving direction into the box
+  const dOut = [Math.cos(ARM_ANGLE[exitArm]), Math.sin(ARM_ANGLE[exitArm])]; // leaving direction
+  const p0 = armPoint(a, STOP_LINE_M, base + v.y);
+  const p2 = armPoint(exitArm, STOP_LINE_M, -base); // outbound lane, mirrored across the median
+  let p1;
+  const cross = dIn[0] * dOut[1] - dIn[1] * dOut[0];
+  if (Math.abs(cross) < 1e-6) {
+    p1 = [(p0[0] + p2[0]) / 2, (p0[1] + p2[1]) / 2]; // straight through: the points are in line
+  } else {
+    // Corner where the entry lane meets the exit lane: the curve bends round it.
+    const t = ((p2[0] - p0[0]) * dOut[1] - (p2[1] - p0[1]) * dOut[0]) / cross;
+    p1 = [p0[0] + t * dIn[0], p0[1] + t * dIn[1]];
+  }
+  // Sample the curve so distances along it can be looked up.
+  const N = 24;
+  const pts = [];
+  const cum = [0];
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const u = 1 - t;
+    pts.push([u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]]);
+    if (i > 0) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  }
+  const curveLength = cum[N];
+  return {
+    // s = metres along the path from the stop line; returns position and unit direction.
+    at(s) {
+      if (s <= 0) {
+        const [x, y] = armPoint(a, STOP_LINE_M - s, base + v.y);
+        return { x, y, dx: dIn[0], dy: dIn[1] };
+      }
+      if (s >= curveLength) {
+        const d = s - curveLength;
+        return { x: p2[0] + dOut[0] * d, y: p2[1] + dOut[1] * d, dx: dOut[0], dy: dOut[1] };
+      }
+      let i = 1;
+      while (cum[i] < s) i++;
+      const f = (s - cum[i - 1]) / (cum[i] - cum[i - 1]);
+      const x = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f;
+      const y = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f;
+      const dx = pts[i][0] - pts[i - 1][0];
+      const dy = pts[i][1] - pts[i - 1][1];
+      const len = Math.hypot(dx, dy) || 1;
+      return { x, y, dx: dx / len, dy: dy / len };
+    },
+  };
+}
 
-  ctx.save();
-  ctx.rotate(ARM_ANGLE[v.approach]);
-  const cx = qCentre * scale;
-  const cy = lateral * scale;
+// Point (metres, screen coordinates) given in an arm's own frame.
+function armPoint(a, x, y) {
+  const c = Math.cos(ARM_ANGLE[a]);
+  const s = Math.sin(ARM_ANGLE[a]);
+  return [x * c - y * s, x * s + y * c];
+}
+
+function drawVehicle(ctx, v, geo, scale) {
+  // The front bumper is v.x metres from the start of the approach, so
+  // (v.x - approach_len) metres past the stop line. The body trails behind it.
+  const front = v.x - geo.approach_length_m;
+  const centre = front - v.length / 2;
+  const pose = vehiclePath(v, geo).at(centre);
+  const angle = Math.atan2(pose.dy, pose.dx);
   const w = v.width * scale;
   const l = v.length * scale;
+
+  ctx.save();
+  ctx.translate(pose.x * scale, pose.y * scale);
+  ctx.rotate(angle);
   ctx.fillStyle = KIND_COLOR[v.kind] ?? '#ffffff';
-  ctx.fillRect(cx - l / 2, cy - w / 2, l, w);
-  // Lighter stripe at the front (the end nearest the centre).
+  ctx.fillRect(-l / 2, -w / 2, l, w);
+  // Lighter stripe at the front, the end the vehicle is heading towards.
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fillRect(cx - l / 2, cy - w / 2, Math.max(1, l * 0.18), w);
+  ctx.fillRect(l / 2 - Math.max(1, l * 0.18), -w / 2, Math.max(1, l * 0.18), w);
   if (v.wait > LONG_WAIT_S) {
     ctx.strokeStyle = '#ef476f';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(cx - l / 2, cy - w / 2, l, w);
+    ctx.strokeRect(-l / 2, -w / 2, l, w);
   }
   ctx.restore();
 }
