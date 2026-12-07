@@ -79,8 +79,11 @@ pub struct Vehicle {
     pub exit_x: f64,
     /// Simulation time when the vehicle arrived at the approach.
     pub arrived_at: f64,
-    /// How long (seconds) this vehicle has been almost stopped.
-    pub stopped_for: f64,
+    /// When this vehicle first became queued: stopped or nearly stopped on the
+    /// approach, short of the stop line. `None` if it has not been queued, or
+    /// has already crossed the stop line. The wait runs from this time until the
+    /// vehicle crosses the stop line, and is not reset if it creeps forward.
+    pub queued_since: Option<f64>,
 }
 
 impl Vehicle {
