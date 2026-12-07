@@ -1,0 +1,9 @@
+# Rust build output
+target/
+
+# Web / Python build output (used in later milestones)
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
