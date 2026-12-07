@@ -40,7 +40,7 @@ const LONG_WAIT_S = 60;
 export function drawJunction(ctx, snap, geo) {
   const W = ctx.canvas.width;
   const H = ctx.canvas.height;
-  const extent = geo.approach_length_m + 12; // metres drawn from the centre to an arm's end
+  const extent = Math.min(geo.approach_length_m + 12, 75); // zoomed-in view around the junction
   const scale = Math.min(W, H) / (2 * extent); // pixels per metre
   const road = 2 * geo.lane_width_m; // road width in metres (two lanes)
 
@@ -64,6 +64,27 @@ export function drawJunction(ctx, snap, geo) {
 
   ctx.save();
   ctx.translate(W / 2, H / 2);
+
+  // Corner city blocks (4 quadrants) for a rich top-down urban look.
+  const blockStart = (STOP_LINE_M + 5) * scale;
+  const blockSize = (extent - STOP_LINE_M - 8) * scale;
+  const corners = [
+    [-blockStart - blockSize, -blockStart - blockSize],
+    [blockStart, -blockStart - blockSize],
+    [blockStart, blockStart],
+    [-blockStart - blockSize, blockStart],
+  ];
+  for (const [bx, by] of corners) {
+    ctx.fillStyle = 'rgba(20, 27, 40, 0.85)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(bx, by, blockSize, blockSize);
+    ctx.strokeRect(bx, by, blockSize, blockSize);
+    // Inner building footprint.
+    const pad = blockSize * 0.18;
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.7)';
+    ctx.fillRect(bx + pad, by + pad, blockSize - 2 * pad, blockSize - 2 * pad);
+  }
 
   // Arms (roads), junction box and markings.
   for (let a = 0; a < 4; a++) {
