@@ -31,7 +31,13 @@ fn main() {
         None => true,
     };
 
-    let config = std::fs::read(root.join("config").join("default.toml")).expect("config/default.toml");
+    // The hash is of the text with line endings removed (CR dropped), so a checkout
+    // with CRLF (Windows) and one with LF (Linux, macOS) give the same hash.
+    let config: Vec<u8> = std::fs::read(root.join("config").join("default.toml"))
+        .expect("config/default.toml")
+        .into_iter()
+        .filter(|&b| b != b'\r')
+        .collect();
     let config_sha256 = format!("{:x}", Sha256::digest(&config));
 
     println!("cargo:rustc-env=TRAFFIC_PY_GIT_COMMIT={commit}");
