@@ -17,6 +17,7 @@ It also compares the raw output scores (logits). Exit code 1 if any action diffe
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import tomllib
@@ -34,6 +35,10 @@ from traffic_env import make_traffic_env  # noqa: E402
 ACTION_MAP = ["N", "E", "S", "W"]
 DEFAULT_OUT = Path(__file__).resolve().parent / "exports" / "policy.json"
 RANDOM_CHECK_OBS = 2000
+VECTOR_CASES = 200          # policy_test_vectors.json: number of cases
+VECTOR_SEED = 1
+VECTOR_TOLERANCE = 1e-4     # docs/policy_test_vectors.md
+VECTOR_MIN_MARGIN = 1e-3    # skip cases whose two best scores are this close
 
 with open(SETTINGS_PATH, "rb") as _f:
     _CFG = tomllib.load(_f)
@@ -192,10 +197,65 @@ def check_policy(model: PPO, policy: dict, episodes: list[tuple[str, float, int]
     }
 
 
+def _model_raw_scores(model: PPO, obs: np.ndarray) -> np.ndarray:
+    """Raw output scores of the actor network (the same numbers policy.json reproduces)."""
+    with torch.no_grad():
+        tensor, _ = model.policy.obs_to_tensor(obs)
+        latent = model.policy.mlp_extractor.forward_actor(tensor)
+        return model.policy.action_net(latent).cpu().numpy()[0]
+
+
+def write_test_vectors(model: PPO, policy_path: Path, out_path: Path,
+                       cases: int = VECTOR_CASES, tolerance: float = VECTOR_TOLERANCE) -> dict:
+    """Write policy_test_vectors.json for policy_path (format: docs/policy_test_vectors.md).
+
+    Every case is checked against the trained model before the file is written: if
+    the exported scores differ from the model's by more than `tolerance`, this raises.
+    Cases where the two best scores are closer than VECTOR_MIN_MARGIN are skipped, so
+    a tiny numerical difference cannot change the expected action.
+    """
+    policy = load_policy(policy_path)
+    policy_sha = hashlib.sha256(Path(policy_path).read_bytes()).hexdigest()
+    rng = np.random.default_rng(VECTOR_SEED)
+    out_cases = []
+    worst = 0.0
+    while len(out_cases) < cases:
+        # Round to 6 decimals first, so the file holds exactly the numbers that were computed.
+        obs = np.round(rng.uniform(0.0, 3.0, size=OBS_SIZE), 6).astype(np.float32)
+        scores = policy_scores(policy, obs)
+        ranked = np.sort(scores)
+        if ranked[-1] - ranked[-2] < VECTOR_MIN_MARGIN:
+            continue
+        gap = float(np.max(np.abs(_model_raw_scores(model, obs) - scores)))
+        worst = max(worst, gap)
+        if gap > tolerance:
+            raise ValueError(f"policy disagrees with the model by {gap:.2e} (tolerance {tolerance})")
+        out_cases.append({
+            "name": f"random observation {len(out_cases) + 1}",
+            "obs": [float(x) for x in obs],
+            "scores": [round(float(s), 6) for s in scores],
+            "action": int(np.argmax(scores)),
+        })
+    doc = {
+        "format": "policy_test_vectors",
+        "version": policy["version"],
+        "tolerance": tolerance,
+        "policy_sha256": policy_sha,
+        "cases": out_cases,
+    }
+    out_path = Path(out_path)
+    with open(out_path, "w") as f:
+        json.dump(doc, f)
+    print(f"Wrote {out_path} ({len(out_cases)} cases, largest score difference {worst:.2e})")
+    return doc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("model", type=str, help="PPO .zip checkpoint")
     parser.add_argument("--out", type=str, default=str(DEFAULT_OUT))
+    parser.add_argument("--vectors", type=str, default=None,
+                        help="test-vector file (default: policy_test_vectors.json next to --out)")
     parser.add_argument("--version", type=int, default=1, help="policy.json version number")
     args = parser.parse_args()
 
@@ -207,6 +267,9 @@ def main() -> None:
     with open(out_path, "w") as f:
         json.dump(policy_json, f)
     print(f"Wrote {out_path} ({out_path.stat().st_size / 1024:.1f} KiB)")
+
+    vectors_path = Path(args.vectors) if args.vectors else out_path.parent / "policy_test_vectors.json"
+    write_test_vectors(model, out_path, vectors_path)
 
     # Check the file that was written, not the in-memory dict.
     policy = load_policy(out_path)

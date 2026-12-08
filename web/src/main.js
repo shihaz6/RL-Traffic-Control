@@ -7,6 +7,7 @@
 import init, { Sim, config_json } from '../../bindings/wasm/pkg/traffic_wasm.js';
 import { drawJunction } from './render.js';
 import { drawChart } from './charts.js';
+import { chooseApproach, observationFrom, parsePolicy } from './policy.js';
 
 const APPROACH_NAMES = ['North', 'East', 'South', 'West'];
 const APPROACH_COLORS = ['#56ccf2', '#6fcf97', '#f2c94c', '#eb5757'];
@@ -14,6 +15,10 @@ const PANEL_COLORS = ['#56ccf2', '#f2994a'];
 const STEPS_PER_SIM_SECOND = 10; // dt = 0.1 s
 const MAX_STEPS_PER_FRAME = 500; // keeps a slow frame from freezing the page
 const HISTORY_LIMIT = 4000; // samples kept per panel (one per simulated second)
+const RL_ID = 'rl'; // the learned policy's controller name (bindings/wasm RL_ID)
+const DECISION_STEPS = 50; // one decision every 5 s (traffic_py.DECISION_S), in 0.1 s steps
+const POLICY_URL = 'policy.json';
+const POLICY_POLL_MS = 15000; // training rewrites policy.json; pick up a newer one
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,6 +30,9 @@ let speed = 1;
 let owed = 0; // fractional simulation steps not yet taken
 let lastFrame = performance.now();
 let frameCount = 0;
+let policy = null; // the checked policy, or null
+let policyText = null; // the text last read, so an unchanged file is not parsed again
+const rlOptions = [];
 
 async function main() {
   await init();
@@ -33,6 +41,8 @@ async function main() {
   populateControls();
   bindControls();
   buildPanels();
+  await refreshPolicy();
+  setInterval(refreshPolicy, POLICY_POLL_MS);
   requestAnimationFrame(frame);
 }
 
@@ -45,10 +55,11 @@ function populateControls() {
   $('scenario').value = 'normal';
   for (const select of [$('ctrlA'), $('ctrlB')]) {
     for (const c of cfg.controllers) select.append(new Option(c.name, c.id));
-    // Placeholder for the learned policy, arriving in milestone 6.
-    const rl = new Option('RL policy (milestone 6)', 'rl');
+    // Enabled only while a valid policy.json is loaded (see refreshPolicy).
+    const rl = new Option('RL policy', RL_ID);
     rl.disabled = true;
     select.append(rl);
+    rlOptions.push(rl);
   }
   $('ctrlA').value = 'fixed';
   $('ctrlB').value = 'max_pressure';
@@ -191,7 +202,7 @@ function fitCanvasToPanel(p) {
 function buildPanels() {
   const seed = seedValue();
   if (seed === null) return showSeedError();
-  for (const p of panels) p.sim.free();
+  const previous = panels;
   const compare = $('compare').checked;
   const scenario = $('scenario').value;
   const scale = rateScale();
@@ -201,6 +212,8 @@ function buildPanels() {
     index: i,
     controller,
     sim: new Sim(seed, controller, scenario, scale),
+    simSteps: 0, // steps taken by this simulation, for the decision timing
+    lastChoice: null, // the learned policy's last choice, for the panel
     color: PANEL_COLORS[i],
     canvas: $(i === 0 ? 'cvA' : 'cvB'),
     statsEl: $(i === 0 ? 'statsA' : 'statsB'),
@@ -212,6 +225,9 @@ function buildPanels() {
     view: { zoom: 1, panX: 0, panY: 0 },
   }));
   for (const p of panels) p.ctx = p.canvas.getContext('2d');
+  // Free the old simulations only once the new ones exist, so a failure above
+  // never leaves the page holding freed simulations.
+  for (const p of previous) p.sim.free();
   $('panelB').hidden = !compare;
   for (const p of panels) {
     p.titleEl.textContent = controllerName(p.controller);
@@ -251,6 +267,8 @@ function resetAll() {
     p.hist = [];
     p.nextSample = 0;
     p.snap = null;
+    p.simSteps = 0;
+    p.lastChoice = null;
     p.departed.clear();
   }
   owed = 0;
@@ -285,6 +303,76 @@ function withDeparted(p) {
   return { ...p.snap, vehicles: p.snap.vehicles.concat(ghosts) };
 }
 
+// Advance one simulation by `steps` steps (0.1 s each). With the learned policy in
+// control, it chooses at every 5 s decision, on the same boundaries the Python
+// environment uses (every 50 steps from the start of the simulation).
+function advance(p, steps) {
+  if (p.controller !== RL_ID) {
+    p.sim.step(steps);
+    p.simSteps += steps;
+    return;
+  }
+  let left = steps;
+  while (left > 0) {
+    if (p.simSteps % DECISION_STEPS === 0) decide(p);
+    const n = Math.min(left, DECISION_STEPS - (p.simSteps % DECISION_STEPS));
+    p.sim.step(n);
+    p.simSteps += n;
+    left -= n;
+  }
+}
+
+function decide(p) {
+  if (!policy) {
+    // The policy was removed or became invalid: fall back to the fixed timer.
+    (p.index === 0 ? $('ctrlA') : $('ctrlB')).value = 'fixed';
+    applyController(p.index);
+    return;
+  }
+  const snap = JSON.parse(p.sim.snapshot());
+  const approach = chooseApproach(policy, observationFrom(snap, policy.obs_scale));
+  p.sim.request_green(approach);
+  p.lastChoice = { approach, time: snap.time };
+}
+
+// Load policy.json and keep it up to date. Training rewrites this file while the
+// page is open, so a newer policy is picked up at the next decision.
+async function refreshPolicy() {
+  let text;
+  try {
+    const res = await fetch(POLICY_URL, { cache: 'no-store' });
+    if (res.status === 404) {
+      policyText = null; // a file that comes back later is read again, even if unchanged
+      return setPolicy(null, 'No trained policy yet. RL is disabled.');
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    text = await res.text();
+  } catch (err) {
+    // A failed read keeps the policy we already have.
+    if (!policy) setPolicy(null, `Could not read the policy file (${err.message}). RL is disabled.`);
+    return;
+  }
+  if (text === policyText) return;
+  policyText = text;
+  if (text.trimStart().startsWith('<')) {
+    // The dev server answers unknown paths with its HTML page.
+    return setPolicy(null, 'No trained policy yet. RL is disabled.');
+  }
+  try {
+    setPolicy(parsePolicy(text), null);
+  } catch (err) {
+    setPolicy(null, `RL policy invalid, RL disabled (${err.message}).`);
+  }
+}
+
+function setPolicy(next, problem) {
+  policy = next;
+  for (const option of rlOptions) option.disabled = !policy;
+  $('policyStatus').textContent = policy
+    ? `RL policy loaded (v${policy.version}, ${policy.layers[0].weight.length}-unit layer)`
+    : problem;
+}
+
 function frame(now) {
   const elapsed = Math.min(0.1, (now - lastFrame) / 1000); // seconds, capped
   lastFrame = now;
@@ -297,7 +385,7 @@ function frame(now) {
   }
 
   for (const p of panels) {
-    if (steps > 0) p.sim.step(steps);
+    if (steps > 0) advance(p, steps);
     const prev = p.snap;
     p.snap = JSON.parse(p.sim.snapshot());
     trackDeparted(p, prev);
@@ -351,7 +439,11 @@ function showStats(p) {
     `Time ${s.time.toFixed(0)} s · green ${APPROACH_NAMES[s.green]} (${phaseText(s.phase)}, ${s.time_in_phase.toFixed(1)} s)`,
     `Arrived ${s.stats.arrivals} · served ${s.stats.served}` +
       (outside ? ` · ${outside} waiting outside the junction` : ''),
-  ].join('<br>');
+  ].concat(
+    p.controller === RL_ID && p.lastChoice
+      ? [`Policy chose ${APPROACH_NAMES[p.lastChoice.approach]} at ${p.lastChoice.time.toFixed(0)} s`]
+      : [],
+  ).join('<br>');
 }
 
 // The compare banner: how much less average delay the better controller has.
@@ -420,6 +512,7 @@ function rateScale() {
 }
 
 function controllerName(id) {
+  if (id === RL_ID) return 'RL policy';
   return cfg.controllers.find((c) => c.id === id)?.name ?? id;
 }
 

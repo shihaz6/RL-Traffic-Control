@@ -37,12 +37,50 @@ import sys
 import tomllib
 from pathlib import Path
 
+import json
+
 from stable_baselines3 import PPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from export_policy import export_policy as policy_json_for  # noqa: E402
 from toy_env import SETTINGS_PATH  # noqa: E402
 from traffic_env import make_traffic_env  # noqa: E402
+
+
+def write_web_policy(model: PPO, path: Path, source_name: str) -> None:
+    """Write policy.json for the browser. The page may read it at any time, so the
+    file is written to a temporary name and then renamed: a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".writing")
+    with open(tmp, "w") as f:
+        json.dump(policy_json_for(model, source_name=source_name, version=1), f)
+    tmp.replace(path)
+
+
+class WebPolicyCallback(BaseCallback):
+    """Keeps the browser's policy.json up to date during training, every `every` steps,
+    and once more when training ends."""
+
+    def __init__(self, path: Path, every: int, source_name: str):
+        super().__init__()
+        self.path = path
+        self.every = every
+        self.source_name = source_name
+        self._next = 0
+
+    def _on_training_start(self) -> None:
+        self._next = self.model.num_timesteps + self.every
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps >= self._next:
+            write_web_policy(self.model, self.path, self.source_name)
+            self._next = self.num_timesteps + self.every
+            print(f"Browser policy written at {self.num_timesteps} steps")
+        return True
+
+    def _on_training_end(self) -> None:
+        write_web_policy(self.model, self.path, self.source_name)
 
 
 def latest_checkpoint(ckpt_dir: Path, prefix: str) -> Path | None:
@@ -91,6 +129,10 @@ def main() -> None:
                         help="save a checkpoint every N steps (0 turns checkpoints off)")
     parser.add_argument("--resume", type=str, default=None,
                         help="'latest' (newest checkpoint in --out, or fresh if none) or a .zip path")
+    parser.add_argument("--web-policy", type=str, default=None,
+                        help="write the browser's policy.json here during training (see --web-every)")
+    parser.add_argument("--web-every", type=int, default=50000,
+                        help="steps between browser policy updates (with --web-policy)")
     args = parser.parse_args()
 
     with open(SETTINGS_PATH, "rb") as f:
@@ -123,6 +165,9 @@ def main() -> None:
         if checkpoint_every > 0:
             callbacks.append(CheckpointCallback(
                 save_freq=checkpoint_every, save_path=str(ckpt_dir), name_prefix=prefix))
+        if args.web_policy:
+            callbacks.append(WebPolicyCallback(
+                Path(args.web_policy), args.web_every, source_name=f"{prefix}"))
         # With reset_num_timesteps=False, SB3 adds the steps already done to this
         # value, so pass only the remaining steps.
         model.learn(

@@ -13,11 +13,30 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use traffic_core::config::Config;
-use traffic_core::controller::Controller;
+use traffic_core::controller::{Action, Controller};
 use traffic_core::experiment::ControllerKind;
 use traffic_core::junction::Junction;
+use traffic_core::sensor::Observation;
 use traffic_core::signal::{Approach, Phase};
 use traffic_core::vehicle::{Movement, VehicleKind};
+
+/// Controller name for the learned policy. The page chooses the approach at each
+/// 5 s decision and passes it in with `request_green`.
+pub const RL_ID: &str = "rl";
+
+/// Asks the signal for one approach at every step, or for nothing. This is the same
+/// rule as the Python bridge's `decide`: the request is held for the whole decision,
+/// and the safety layer still decides whether the switch happens.
+pub struct Requested(Option<Approach>);
+
+impl Controller for Requested {
+    fn act(&mut self, _: &Observation) -> Action {
+        match self.0 {
+            Some(approach) => Action::SwitchTo(approach),
+            None => Action::Hold,
+        }
+    }
+}
 
 /// One running simulation, with the choices the user made.
 pub struct SimState {
@@ -25,27 +44,33 @@ pub struct SimState {
     junction: Junction,
     controller: Box<dyn Controller>,
     controller_kind: ControllerKind,
+    /// True when the learned policy is in control (`set_controller("rl")`).
+    rl: bool,
     scenario: String,
     scale: f64,
 }
 
 impl SimState {
     /// Start a simulation.
-    /// * `controller`: "fixed" or "max_pressure".
+    /// * `controller`: "fixed", "max_pressure" or "rl" (the learned policy, which
+    ///   starts with no request until `request_green` is called).
     /// * `scenario`: a scenario name from the config, e.g. "normal".
     /// * `scale`: multiplier on the scenario's arrival rates (1.0 = as configured).
     pub fn new(seed: u32, controller: &str, scenario: &str, scale: f64) -> Result<SimState, String> {
         let mut config = Config::default_config();
         config.sim.seed = seed as u64;
-        let kind = parse_controller(controller)?;
+        let rl = controller == RL_ID;
+        // For "rl" the built-in kind is only a placeholder for the id; the controller is Requested.
+        let kind = if rl { ControllerKind::FixedTimer } else { parse_controller(controller)? };
         let rates = scenario_rates(&config, scenario)?;
         let mut junction = Junction::new(&config);
         junction.set_demand(scaled(rates, scale));
         Ok(SimState {
             config,
             junction,
-            controller: kind.build(),
+            controller: if rl { Box::new(Requested(None)) } else { kind.build() },
             controller_kind: kind,
+            rl,
             scenario: scenario.to_string(),
             scale,
         })
@@ -59,10 +84,31 @@ impl SimState {
     }
 
     /// Change the controller. The signal keeps its current phase.
+    /// `"rl"` hands control to the learned policy; until the first `request_green`
+    /// the signal holds its phase.
     pub fn set_controller(&mut self, name: &str) -> Result<(), String> {
+        if name == RL_ID {
+            self.rl = true;
+            self.controller = Box::new(Requested(None));
+            return Ok(());
+        }
         let kind = parse_controller(name)?;
         self.controller = kind.build();
         self.controller_kind = kind;
+        self.rl = false;
+        Ok(())
+    }
+
+    /// The learned policy's choice for the next decision: give green to `approach`
+    /// (0 = N, 1 = E, 2 = S, 3 = W). Only valid while the RL controller is selected.
+    pub fn request_green(&mut self, approach: u32) -> Result<(), String> {
+        if !self.rl {
+            return Err(format!("the '{RL_ID}' controller is not selected"));
+        }
+        let chosen = *Approach::ALL
+            .get(approach as usize)
+            .ok_or_else(|| format!("approach must be 0..=3, got {approach}"))?;
+        self.controller = Box::new(Requested(Some(chosen)));
         Ok(())
     }
 
@@ -79,7 +125,11 @@ impl SimState {
     /// Start again from an empty junction, keeping the controller and demand.
     pub fn reset(&mut self, seed: u32) -> Result<(), String> {
         let name = controller_id(self.controller_kind);
+        let rl = self.rl;
         *self = SimState::new(seed, name, &self.scenario, self.scale)?;
+        if rl {
+            self.set_controller(RL_ID)?;
+        }
         Ok(())
     }
 
@@ -124,13 +174,16 @@ impl SimState {
         }
 
         let waiting_total: usize = obs.approaches.iter().map(|a| a.waiting).sum();
+        let next_green = self.junction.signal().next_green().index();
         let stats = self.junction.stats();
         json!({
             "time": obs.time,
             "green": obs.green.index(),
             "phase": phase_name(obs.phase),
             "time_in_phase": obs.time_in_phase,
-            "controller": controller_id(self.controller_kind),
+            "next_green": next_green,
+            "in_transition": obs.phase != Phase::Green,
+            "controller": if self.rl { RL_ID } else { controller_id(self.controller_kind) },
             "scenario": self.scenario,
             "scale": self.scale,
             "approaches": approaches,
@@ -267,6 +320,11 @@ impl Sim {
         self.state.set_controller(name).map_err(|e| JsValue::from_str(&e))
     }
 
+    /// The learned policy's choice for the next decision (0 = N, 1 = E, 2 = S, 3 = W).
+    pub fn request_green(&mut self, approach: u32) -> Result<(), JsValue> {
+        self.state.request_green(approach).map_err(|e| JsValue::from_str(&e))
+    }
+
     pub fn set_demand(&mut self, scenario: &str, scale: f64) -> Result<(), JsValue> {
         self.state.set_demand(scenario, scale).map_err(|e| JsValue::from_str(&e))
     }
@@ -390,6 +448,51 @@ mod tests {
     fn unknown_names_are_reported_not_panicked() {
         assert!(SimState::new(1, "nope", "normal", 1.0).is_err());
         assert!(SimState::new(1, "fixed", "nope", 1.0).is_err());
+    }
+
+    #[test]
+    fn rl_controller_gives_green_to_the_requested_approach() {
+        let mut state = SimState::new(1, "fixed", "normal", 1.0).unwrap();
+        state.set_controller(RL_ID).unwrap();
+        assert_eq!(parsed(&state)["controller"], "rl");
+        state.request_green(2).unwrap();
+        // Minimum green 7 s, then amber 3 s and all-red 2 s: 20 s is plenty.
+        state.step(200);
+        assert_eq!(parsed(&state)["green"], 2);
+        assert_eq!(parsed(&state)["next_green"], 2);
+    }
+
+    #[test]
+    fn rl_requests_are_refused_unless_the_rl_controller_is_selected() {
+        let mut state = SimState::new(1, "fixed", "normal", 1.0).unwrap();
+        assert!(state.request_green(1).is_err());
+        state.set_controller(RL_ID).unwrap();
+        assert!(state.request_green(4).is_err());
+        assert!(state.request_green(3).is_ok());
+    }
+
+    #[test]
+    fn rl_selection_survives_a_reset_and_snapshot_reports_transition() {
+        let mut state = SimState::new(1, "fixed", "normal", 1.0).unwrap();
+        state.set_controller(RL_ID).unwrap();
+        state.request_green(1).unwrap();
+        state.reset(5).unwrap();
+        assert_eq!(parsed(&state)["controller"], "rl");
+        state.request_green(1).unwrap();
+        state.step(600);
+        let v = parsed(&state);
+        assert_eq!(v["in_transition"], v["phase"] != "green");
+        assert!(v["next_green"].as_u64().unwrap() < 4);
+    }
+
+    #[test]
+    fn a_simulation_can_start_with_the_rl_controller() {
+        // The page creates its simulations with the chosen controller, so "rl" must be accepted here.
+        let mut state = SimState::new(2, RL_ID, "peak", 1.0).unwrap();
+        assert_eq!(parsed(&state)["controller"], "rl");
+        state.request_green(1).unwrap();
+        state.step(100);
+        assert_eq!(parsed(&state)["controller"], "rl");
     }
 
     #[test]

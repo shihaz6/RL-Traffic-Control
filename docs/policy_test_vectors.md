@@ -4,19 +4,20 @@ A test-vector file lets the training side (Python, NumPy) and the web side (Java
 check that they compute the same policy. Both read the same file, so a difference
 between them shows up as a failing check, not as a surprise in the browser.
 
-**Status (2026-12-08):** the format is final v1. `rl/export_policy.py` is on `main` and
-writes `policy.json` with a check against the trained model. It does **not** write
-`policy_test_vectors.json` yet: that output is not written. The NumPy check and the
-JavaScript test that read the file are also **not written yet**. Nothing in this document
-has been run against a generated file.
+**Status:** the format is final v1. `rl/export_policy.py` writes `policy.json` and
+`policy_test_vectors.json` next to it. Each vector is checked against the trained model
+before the file is written. The JavaScript test (`web/test/policy.test.mjs`, run with
+`npm test` in `web/`) reads the file and checks the browser's forward pass against every
+case. The NumPy check of the policy file against the model is `rl/export_policy.py`
+itself, which exits with code 1 on any disagreement.
 
 ## Who does what
 
 | Step | Who | Where |
 |---|---|---|
-| Generate `policy_test_vectors.json` next to `policy.json` | The export script (planned, not written) | `rl/export_policy.py` (on `main`, does not write this file yet) |
-| Check that the NumPy forward pass reproduces every case | The NumPy check | not written yet |
-| Check that the JavaScript forward pass reproduces every case | The JavaScript test | not written yet |
+| Generate `policy_test_vectors.json` next to `policy.json` | The export script | `rl/export_policy.py` (`write_test_vectors`) |
+| Check that the NumPy forward pass reproduces every case | The export script, against the trained model | `rl/export_policy.py` |
+| Check that the JavaScript forward pass reproduces every case | The JavaScript test | `web/test/policy.test.mjs` |
 
 The export script must write the vectors from the same `policy.json` it writes, and
 must check each case with the training code before writing the file.
