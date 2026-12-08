@@ -17,7 +17,7 @@ traffic lights. No SUMO or other traffic engine is used.
 
 Next: train the first PPO policy on the real environment and record its results
 with `engine_info()`; check the test-vector files (see `docs/policy_test_vectors.md`);
-the web page's RL option stays off until a policy is loaded.
+the browser app's RL option stays off until a policy is loaded.
 
 ## What the core does now
 
@@ -149,19 +149,7 @@ You need Rust (with the WebAssembly target), `wasm-pack`, and Node.js.
 rustup target add wasm32-unknown-unknown
 cargo install wasm-pack
 
-# from the repository root
-cd web
-npm install
-
-# build the WebAssembly package (writes bindings/wasm/pkg)
-npm run build:wasm
-
-# start the page (open the address Vite prints, usually http://localhost:5173)
-npm run dev
-
-# production build (writes web/dist)
-npm run build
-```
+# the browser app is frontend/ (the old web/ page was removed); see frontend/package.json
 
 Re-run `npm run build:wasm` after changing anything in `core/` or
 `bindings/wasm/`.
@@ -221,12 +209,6 @@ RL-Traffic-Control/
 │   ├── evaluate.py         held-out evaluation; episode summaries and engine_info
 │   ├── bench_envs.py       speed of the environment, one process and SubprocVecEnv
 │   └── tests/              environment, parity, export, resume and bridge tests
-├── web/                    the browser simulator (Vite, plain JavaScript, Canvas)
-│   ├── index.html          page layout and controls
-│   ├── src/main.js         frame loop, controls, compare mode
-│   ├── src/render.js       drawing the junction and vehicles
-│   ├── src/charts.js       live line charts
-│   └── src/style.css       dark theme
 └── core/                   crate `traffic_core`: headless simulation engine
     ├── Cargo.toml          crate settings and dependencies
     ├── src/

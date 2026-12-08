@@ -216,4 +216,4 @@ The matching test vector is in `docs/policy_test_vectors.md`.
 |---|---|---|
 | 1 | Toy queue does not separate stopped from moving vehicles. The toy has no motion model. | **Deferred.** The real environment is the only one used for results, so the toy's queue definition does not affect them. The toy keeps the earlier reward form until it is retired. |
 | 2 | Owners' sign-off | **Open.** Recorded by the owners in the table at the top. |
-| 3 | Policy export and the vector check (`rl/export_policy.py`, the NumPy check, the JavaScript test) | **Done.** `rl/export_policy.py` writes `policy.json` and `policy_test_vectors.json`; the JavaScript test (`web/test/policy.test.mjs`) reads the vectors. See `docs/policy_test_vectors.md`. |
+| 3 | Policy export and the vector check (`rl/export_policy.py`, the NumPy check, the JavaScript test) | **Done.** `rl/export_policy.py` writes `policy.json` and `policy_test_vectors.json`; the JavaScript check that read the vectors was removed with `web/`; the vectors are still written. See `docs/policy_test_vectors.md`. |
