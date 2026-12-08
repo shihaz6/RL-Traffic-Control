@@ -6,10 +6,10 @@ between them shows up as a failing check, not as a surprise in the browser.
 
 **Status:** the format is final v1. `rl/export_policy.py` writes `policy.json` and
 `policy_test_vectors.json` next to it. Each vector is checked against the trained model
-before the file is written. The JavaScript test (`web/test/policy.test.mjs`, run with
-`npm test` in `web/`) reads the file and checks the browser's forward pass against every
-case. The NumPy check of the policy file against the model is `rl/export_policy.py`
-itself, which exits with code 1 on any disagreement.
+before the file is written. The NumPy check of the policy file against the model is
+`rl/export_policy.py` itself, which exits with code 1 on any disagreement. The JavaScript
+check that read these vectors lived in `web/`, which was removed; the vectors are still
+written for any other checker.
 
 ## Who does what
 
@@ -17,7 +17,7 @@ itself, which exits with code 1 on any disagreement.
 |---|---|---|
 | Generate `policy_test_vectors.json` next to `policy.json` | The export script | `rl/export_policy.py` (`write_test_vectors`) |
 | Check that the NumPy forward pass reproduces every case | The export script, against the trained model | `rl/export_policy.py` |
-| Check that the JavaScript forward pass reproduces every case | The JavaScript test | `web/test/policy.test.mjs` |
+| Check that the JavaScript forward pass reproduces every case | None in the repository now (the `web/` test was removed) | — |
 
 The export script must write the vectors from the same `policy.json` it writes, and
 must check each case with the training code before writing the file.
