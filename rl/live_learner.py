@@ -109,7 +109,7 @@ class LiveLearner:
     """
 
     def __init__(self, seed: int = 1, settings: dict | None = None, checkpoint_dir: Path | None = None,
-                 log=print):
+                 log=print, resume: bool = False):
         settings = settings or load_live_settings()
         train, live = settings["train"], settings["live"]
         self.n_steps = int(train["n_steps"])
@@ -132,7 +132,14 @@ class LiveLearner:
             lr=float(train["learning_rate"]), eps=1e-5,
         )
         self.version = 0
-        self.policy = export_actor(self.actor, self.version, "random start")
+        if resume and checkpoint_dir is not None and (checkpoint_dir / "learner.pt").exists():
+            saved = torch.load(checkpoint_dir / "learner.pt", weights_only=False)
+            self.actor.load_state_dict(saved["actor"])
+            self.critic.load_state_dict(saved["critic"])
+            self.optimizer.load_state_dict(saved["optimizer"])
+            self.version = int(saved["version"])
+            log(f"resumed from {checkpoint_dir / 'learner.pt'} at policy v{self.version}")
+        self.policy = export_actor(self.actor, self.version, f"live v{self.version}" if self.version else "random start")
 
         self.lock = threading.Lock()
         self.buffer: list[dict] = []
