@@ -34,7 +34,7 @@ to the old version.
 These changes do **not** need retraining, so they are allowed on this branch:
 
 * documentation, the README, and `docs/` that do not change a definition;
-* the web app (`web/`, `frontend/`), which reads the engine but does not change it;
+* the web app (`frontend/`), which reads the engine but does not change it;
 * test additions, and speed measurements (`rl/bench_envs.py`);
 * refactors that leave every result byte-identical. The results table is checked with
   `diff` before and after (see the pull request).
