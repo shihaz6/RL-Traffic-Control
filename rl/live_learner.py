@@ -237,8 +237,11 @@ class LiveLearner:
                 loss = policy_loss + self.vf_coef * value_loss
                 self.optimizer.zero_grad()
                 loss.backward()
-                nn.utils.clip_grad_norm_(list(self.actor.parameters()) + list(self.critic.parameters()),
-                                         self.max_grad_norm)
+                # Clip each network on its own. The critic's value loss is large (returns are
+                # in the tens or hundreds), and a shared clip would shrink the actor's update
+                # to almost nothing.
+                nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
+                nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
                 self.optimizer.step()
                 last_loss = float(loss.detach())
         return last_loss
