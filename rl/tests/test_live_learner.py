@@ -108,6 +108,29 @@ def test_a_restart_resumes_from_the_checkpoint(tmp_path):
     assert second.version == 1
 
 
+def test_ppo_still_learns_when_rewards_are_large():
+    # Rewards near -20 make the critic's loss large. The actor must still learn the
+    # difference between approaches (a shared gradient clip used to stop it).
+    learner = ll.LiveLearner(seed=8, settings=small_settings(batch=128, epochs=4))
+    rng = np.random.default_rng(9)
+
+    def big_reward(action: int) -> float:
+        return -19.0 if action == 2 else -20.0
+
+    for _ in range(40):
+        batch = []
+        for _ in range(128):
+            t = decision(learner, rng, reward_for=None)
+            t["reward"] = big_reward(t["action"])
+            batch.append(t)
+        learner.add(batch)
+        learner.wait_for_update()
+    obs = rng.uniform(0.0, 1.0, size=(200, ll.OBS_SIZE)).astype(np.float32)
+    with torch.no_grad():
+        probs = torch.softmax(learner.actor(torch.tensor(obs)), dim=-1).numpy()
+    assert probs[:, 2].mean() > 0.5, probs.mean(axis=0)
+
+
 def test_http_server_serves_the_policy_and_accepts_decisions(tmp_path):
     learner = ll.LiveLearner(seed=4, settings=small_settings(batch=64), checkpoint_dir=tmp_path)
     server = live_server.ThreadingHTTPServer(("127.0.0.1", 0), live_server.make_handler(learner))
