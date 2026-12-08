@@ -95,6 +95,19 @@ def test_ppo_learns_to_prefer_the_rewarded_approach():
     assert (probs[:, 2] > 0.8).mean() > 0.9, probs.mean(axis=0)
 
 
+def test_a_restart_resumes_from_the_checkpoint(tmp_path):
+    first = ll.LiveLearner(seed=6, settings=small_settings(batch=64), checkpoint_dir=tmp_path)
+    rng = np.random.default_rng(7)
+    first.add([decision(first, rng, reward_for=None) for _ in range(64)])
+    first.wait_for_update()
+    version, policy = first.current_policy()
+    assert version == 1 and (tmp_path / "learner.pt").exists()
+
+    second = ll.LiveLearner(seed=99, settings=small_settings(batch=64), checkpoint_dir=tmp_path, resume=True)
+    assert second.current_policy() == (1, policy)
+    assert second.version == 1
+
+
 def test_http_server_serves_the_policy_and_accepts_decisions(tmp_path):
     learner = ll.LiveLearner(seed=4, settings=small_settings(batch=64), checkpoint_dir=tmp_path)
     server = live_server.ThreadingHTTPServer(("127.0.0.1", 0), live_server.make_handler(learner))
