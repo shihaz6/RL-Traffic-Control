@@ -55,3 +55,15 @@ fixed_green_s = 30.0
 # no evaluation demand level was seen in training.
 seeds = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009]
 demand_scales = [0.5, 1.45, 1.55]
+
+[live]
+# Live learning in the browser (docs/live_training.md). The browser runs the
+# simulation and sends each decision; this learner runs PPO on those decisions.
+# The PPO values come from [train] (learning_rate, n_steps, batch_size, n_epochs, gamma).
+gae_lambda = 0.95
+clip_range = 0.2
+vf_coef = 0.5
+max_grad_norm = 0.5
+host = "127.0.0.1"
+port = 8765
+max_buffer = 20000      # transitions kept while an update runs; older ones are dropped

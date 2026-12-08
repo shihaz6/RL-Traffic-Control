@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { CTL_LABEL, Ctl, SCEN, ScenKey, Sim, VKEYS, VT, fmtTime } from './sim';
 import { APP_COLORS, APP_FULL, APP_NAMES, C, FIXED_COLOR } from './tokens';
 import { Junction } from './Junction';
@@ -7,6 +7,7 @@ import { BottomSheet, Button, Chip, ChartCard, ComparisonBanner, ErrorBanner, Fi
 import { Results } from './Results';
 import { Design } from './Design';
 import { Frames } from './Frames';
+import { learner } from './learner';
 
 const params = new URLSearchParams(window.location.search);
 const P = {
@@ -16,10 +17,10 @@ const P = {
 
 export type Policy = 'loaded' | 'missing' | 'invalid';
 
-function PolicyChip({ policy }: { policy: Policy }) {
-  if (policy === 'loaded') return <Chip tone="success" icon="check">RL policy loaded v1</Chip>;
-  if (policy === 'invalid') return <Chip tone="danger" icon="alert">RL policy invalid, RL disabled</Chip>;
-  return <Chip tone="muted">No trained policy yet, RL disabled</Chip>;
+function PolicyChip({ policy, text }: { policy: Policy; text: string }) {
+  if (policy === 'loaded') return <Chip tone="success" icon="check">{text}</Chip>;
+  if (policy === 'invalid') return <Chip tone="danger" icon="alert">{text}</Chip>;
+  return <Chip tone="muted">{text}</Chip>;
 }
 
 const SCEN_OPTS = (Object.keys(SCEN) as ScenKey[]).map((k) => ({ value: k, label: SCEN[k].label, hint: SCEN[k].note }));
@@ -30,9 +31,11 @@ export default function App() {
   const overloadDemo = P.state === 'overload';
   const [scenario, setScenario] = useState<ScenKey>(overloadDemo ? 'peak' : 'normal');
   const [demand, setDemand] = useState(overloadDemo ? 150 : 100);
-  const policy: Policy = P.state === 'missing' ? 'missing' : P.state === 'invalid' ? 'invalid' : 'loaded';
-  // The engine has no RL controller yet, so RL stays off even when a policy file is present.
-  const rlOk = false;
+  // The learner (rl/live_server.py) supplies the policy. RL is on once one has been received.
+  const learnerState = useSyncExternalStore((cb) => learner.subscribe(cb), () => learner.snapshot);
+  const policy: Policy = learnerState.policy ? 'loaded' : 'missing';
+  const rlOk = learnerState.policy !== null;
+  const learnerText = learnerState.policy ? learnerState.message : 'RL learner not running. RL is disabled.';
   const [ctl, setCtl] = useState<Ctl>(overloadDemo || !rlOk ? 'fixed' : 'rl');
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(P.state !== 'paused');
@@ -87,7 +90,7 @@ export default function App() {
   const ctlOpts = (compareOnly: boolean) => [
     ...(compareOnly ? [] : [{ value: 'fixed', label: CTL_LABEL.fixed, hint: '30 s cycle' }]),
     { value: 'mp', label: CTL_LABEL.mp, hint: 'adaptive' },
-    { value: 'rl', label: CTL_LABEL.rl, hint: 'learned', disabled: !rlOk, disabledReason: policy === 'invalid' ? 'Policy file is invalid. Re-export it to enable RL.' : 'No trained policy yet. Train one to enable RL.' },
+    { value: 'rl', label: CTL_LABEL.rl, hint: 'learned', disabled: !rlOk, disabledReason: 'Start the live learner to enable RL.' },
   ];
 
   const controls = (layout: 'bar' | 'sheet') => {
@@ -133,9 +136,9 @@ export default function App() {
           <div className="hidden sm:block"><Logo size={34} tagline /></div>
           <div className="sm:hidden"><Logo size={30} /></div>
           <div className="hidden lg:block"><TabBar tabs={tabs} value={tab} onChange={setTab} /></div>
-          <div className="ml-auto hidden sm:block"><PolicyChip policy={policy} /></div>
+          <div className="ml-auto hidden sm:block"><PolicyChip policy={policy} text={learnerText} /></div>
         </div>
-        <div className="flex items-center justify-between gap-2 overflow-x-auto border-t border-line px-2 no-scrollbar lg:hidden"><div className="[&_.tab]:h-11"><TabBar tabs={tabs.filter((t) => t.id !== 'frames')} value={tab} onChange={setTab} /></div><span className="sm:hidden pr-2 pl-2"><PolicyChip policy={policy} /></span></div>
+        <div className="flex items-center justify-between gap-2 overflow-x-auto border-t border-line px-2 no-scrollbar lg:hidden"><div className="[&_.tab]:h-11"><TabBar tabs={tabs.filter((t) => t.id !== 'frames')} value={tab} onChange={setTab} /></div><span className="sm:hidden pr-2 pl-2"><PolicyChip policy={policy} text={learnerText} /></span></div>
       </header>
 
       {tab === 'results' && <Results />}
@@ -144,9 +147,9 @@ export default function App() {
       {tab === 'sim' && (
         <main className="flex flex-col gap-4 p-4 lg:gap-6 lg:p-6">
           {(policy !== 'loaded') && (
-            <ErrorBanner tone={policy === 'invalid' ? 'danger' : 'warning'} title={policy === 'invalid' ? 'RL policy failed to load' : 'No trained RL policy found'}
-              action={<Button size="sm" variant="secondary">How to train</Button>}>
-              {policy === 'invalid' ? 'The model file does not match the expected input shape (12 inputs expected, 10 found). RL is disabled; Fixed timer and Max-Pressure still work.' : 'Train a policy to enable the RL controller. Fixed timer and Max-Pressure are available in the meantime.'}
+            <ErrorBanner tone="warning" title="RL learner not running"
+              action={<Button size="sm" variant="secondary">How to start it</Button>}>
+              Start the live learner (python rl/live_server.py). The RL controller learns from the simulation while it runs; Fixed timer and Max-Pressure are available in the meantime.
             </ErrorBanner>
           )}
           <section className="panel hidden p-4 lg:block" aria-label="Simulation controls">{controls('bar')}</section>
@@ -301,7 +304,7 @@ function CompareView({ sims, loading, playing, hoverT, setHoverT, challenger }: 
               <header className="flex items-center justify-between gap-3 border-b border-line p-4">
                 <div className="flex items-center gap-3">
                   <span className={`grid size-9 place-items-center rounded-lg ${ai ? 'bg-accent/15 text-[#9dbcff]' : 'bg-surface-3 text-ink-2'}`}><Icon name={ai ? 'cpu' : 'clock'} size={18} /></span>
-                  <div><h2 className="text-panel font-semibold leading-5">{ai && sim.cfg.ctl === 'rl' ? 'RL controller' : CTL_LABEL[sim.cfg.ctl]}</h2><p className="text-small text-muted">{ai ? 'Learns from live queues' : 'Baseline · 30 s per phase'}</p></div>
+                  <div><h2 className="text-panel font-semibold leading-5">{ai && sim.cfg.ctl === 'rl' ? 'RL controller' : CTL_LABEL[sim.cfg.ctl]}</h2><p className="text-small text-muted">{ai && sim.cfg.ctl === 'rl' ? `Learning · episode ${sim.rlStatus().episode + 1}, decision ${sim.rlStatus().decisions}` : ai ? 'Learns from live queues' : 'Baseline · 30 s per phase'}</p></div>
                 </div>
                 <Chip tone={ai ? 'accent' : 'muted'}>{ai ? (sim.cfg.ctl === 'rl' ? 'AI' : 'Adaptive') : 'Baseline'}</Chip>
               </header>

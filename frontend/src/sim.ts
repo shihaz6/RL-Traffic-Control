@@ -2,6 +2,14 @@
 // The engine works in metres and seconds. The drawing works in the units below, so
 // positions from the engine are scaled by ARM / approach length.
 import init, { Sim as EngineSim, config_json } from '../../bindings/wasm/pkg/traffic_wasm.js';
+import { learner } from './learner';
+import { observationFrom, sampleAction, type ObsSource, type Policy } from './policy';
+
+// Live learning (docs/live_training.md): one decision every 5 simulated seconds, and an
+// episode is one simulated hour (720 decisions), as in rl/traffic_env.py.
+const DECISION_STEPS = 50;
+const EPISODE_STEPS = 36000;
+const REWARD_SCALE = 0.01; // [traffic_env] queue_second_reward_scale in rl/settings.toml
 
 export const ARM = 330, STOP = 90, HALF = 56, LANE = 28;
 export const ROT = [Math.PI, 1.5 * Math.PI, 0, Math.PI / 2]; // N,E,S,W: rotation of the local "south arm" frame
@@ -33,7 +41,7 @@ const FIXED_GREEN_S = 30;       // FIXED_GREEN_S
 const YELLOW_S = 3;             // signal.yellow_s
 const ALL_RED_S = 2;            // signal.all_red_s
 const MAX_GREEN_S = 60;         // signal.max_green_s
-const ENGINE_CTL: Record<Exclude<Ctl, 'rl'>, string> = { fixed: 'fixed', mp: 'max_pressure' };
+const ENGINE_CTL: Record<Ctl, string> = { fixed: 'fixed', mp: 'max_pressure', rl: 'rl' };
 const TURN: Record<string, number> = { left: 0, straight: 1, right: 2 }; // indexes into PATHS
 const DEPART_LIMIT = ARM + 400; // drawing units past the stop line before a departed vehicle is dropped
 
@@ -84,7 +92,7 @@ export function pose(ap: number, lane: number, turn: number, d: number) {
 interface EngineVehicle { id: number; approach: number; lane: number; x: number; y: number; v: number; kind: string; length: number; width: number; movement: string; wait: number }
 interface EngineApproach { queue: number; waiting: number; outside: number; max_wait: number; total_wait: number; since_green: number }
 interface EngineSnapshot {
-  time: number; green: number; phase: 'green' | 'yellow' | 'all_red'; time_in_phase: number;
+  time: number; green: number; next_green: number; in_transition: boolean; phase: 'green' | 'yellow' | 'all_red'; time_in_phase: number;
   approaches: EngineApproach[]; vehicles: EngineVehicle[];
   stats: { waiting: number; arrivals: number; served: number; avg_delay: number; avg_travel: number };
 }
@@ -118,9 +126,13 @@ export class Sim {
   private seen = new Map<number, Veh>();     // vehicles the engine reported on the last refresh
   private departed = new Map<number, Veh>(); // left the junction box; the outbound road is not simulated, so they keep moving on screen
   private last: { waiting: number; avgDelay: number } = { waiting: 0, avgDelay: 0 };
+  // Live learning state (RL panel only).
+  private steps = 0;                 // engine steps since the episode started
+  private episode = 0;               // completed episodes; the seed changes with it
+  private pending: { obs: number[]; action: number; logp: number; queue: number } | null = null;
+  private lastAction: number | null = null;
 
   constructor(cfg: { ctl: Ctl; scenario: ScenKey; demand: number; seed: number }) {
-    if (cfg.ctl === 'rl') throw new Error('The engine has no RL controller yet.');
     this.cfg = { ...cfg };
     this.k = ARM / approachLengthM;
     this.eng = new EngineSim(cfg.seed, ENGINE_CTL[cfg.ctl], cfg.scenario, cfg.demand);
@@ -150,9 +162,69 @@ export class Sim {
     const n = Math.floor(this.acc / DT + 1e-9);
     if (n <= 0) return;
     this.acc -= n * DT;
-    this.eng.step(n);
+    if (this.cfg.ctl === 'rl') this.stepRl(n);
+    else { this.eng.step(n); this.steps += n; }
     this.refresh();
     this.rev++;
+  }
+
+  /** The learned policy's decisions, and the experience it sends to the learner. */
+  private stepRl(n: number) {
+    let left = n;
+    while (left > 0) {
+      const policy = learner.currentPolicy();
+      if (this.steps % DECISION_STEPS === 0) this.decide(policy);
+      const m = Math.min(left, DECISION_STEPS - (this.steps % DECISION_STEPS));
+      for (let i = 0; i < m; i++) {
+        this.eng.step(1);
+        this.steps++;
+        // The reward counts the true waiting vehicles at every step, as the Python environment does.
+        if (this.pending) this.pending.queue += this.eng.true_waiting() * DT;
+      }
+      left -= m;
+      if (this.steps >= EPISODE_STEPS) this.endEpisode(policy);
+    }
+  }
+
+  /** Close the previous decision (its reward is known now) and choose the next approach. */
+  private decide(policy: Policy | null) {
+    if (!policy) { this.pending = null; return; } // no policy yet: the engine holds its phase
+    const snap: ObsSource = JSON.parse(this.eng.snapshot());
+    const obs = observationFrom(snap, policy.obs_scale);
+    if (this.pending) this.close(this.pending, obs, false);
+    const { action, logp } = sampleAction(policy, obs);
+    this.eng.request_green(action);
+    this.pending = { obs, action, logp, queue: 0 };
+    this.lastAction = action;
+  }
+
+  private close(p: { obs: number[]; action: number; logp: number; queue: number }, nextObs: number[], done: boolean) {
+    learner.record({
+      obs: p.obs, next_obs: nextObs, action: p.action, logp: p.logp,
+      reward: -p.queue * REWARD_SCALE, done,
+    });
+  }
+
+  /** The last decision of an hour is terminal; then a new episode starts with a new seed. */
+  private endEpisode(policy: Policy | null) {
+    if (this.pending && policy) {
+      const snap: ObsSource = JSON.parse(this.eng.snapshot());
+      this.close(this.pending, observationFrom(snap, policy.obs_scale), true);
+    }
+    this.pending = null;
+    this.episode += 1;
+    this.steps = 0;
+    this.t = 0;
+    this.hist = [];
+    this.lastSample = 0;
+    this.seen.clear();
+    this.departed.clear();
+    this.eng.reset(this.cfg.seed + this.episode);
+  }
+
+  /** What the RL panel shows: episode, decisions so far, and the last approach chosen. */
+  rlStatus() {
+    return { episode: this.episode, decisions: Math.floor(this.steps / DECISION_STEPS), lastAction: this.lastAction };
   }
 
   overload(ap: number) { return this.q[ap] >= 14; }

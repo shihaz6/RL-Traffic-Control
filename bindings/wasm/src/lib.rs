@@ -133,6 +133,12 @@ impl SimState {
         Ok(())
     }
 
+    /// The simulator's own count of waiting vehicles (for the reward), not the sensor's.
+    /// Same definition as `true_stats().waiting_vehicles` in the Python bridge.
+    pub fn true_waiting(&self) -> u32 {
+        self.junction.true_stats().waiting_vehicles as u32
+    }
+
     /// Everything the page needs to draw one frame, as JSON.
     pub fn snapshot_json(&self) -> String {
         let obs = self.junction.observe();
@@ -320,6 +326,11 @@ impl Sim {
         self.state.set_controller(name).map_err(|e| JsValue::from_str(&e))
     }
 
+    /// The simulator's own count of waiting vehicles, for the reward.
+    pub fn true_waiting(&self) -> u32 {
+        self.state.true_waiting()
+    }
+
     /// The learned policy's choice for the next decision (0 = N, 1 = E, 2 = S, 3 = W).
     pub fn request_green(&mut self, approach: u32) -> Result<(), JsValue> {
         self.state.request_green(approach).map_err(|e| JsValue::from_str(&e))
@@ -493,6 +504,19 @@ mod tests {
         state.request_green(1).unwrap();
         state.step(100);
         assert_eq!(parsed(&state)["controller"], "rl");
+    }
+
+    #[test]
+    fn true_waiting_counts_the_vehicles_the_snapshot_reports_as_waiting() {
+        let mut state = SimState::new(3, "fixed", "peak", 1.5).unwrap();
+        let mut seen = false;
+        for _ in 0..600 {
+            state.step(10);
+            let snapshot_waiting = parsed(&state)["stats"]["waiting"].as_u64().unwrap() as u32;
+            assert_eq!(state.true_waiting(), snapshot_waiting);
+            seen |= snapshot_waiting > 0;
+        }
+        assert!(seen, "the test needs vehicles waiting");
     }
 
     #[test]
