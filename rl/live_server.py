@@ -90,6 +90,8 @@ def main() -> None:
     parser.add_argument("--batch", type=int, default=None,
                         help="transitions per PPO update (default: [train] n_steps)")
     parser.add_argument("--checkpoint-dir", type=Path, default=DEFAULT_CHECKPOINTS)
+    parser.add_argument("--resume", action="store_true",
+                        help="continue from the checkpoint in --checkpoint-dir (default: start fresh)")
     args = parser.parse_args()
 
     settings = load_live_settings()
@@ -98,7 +100,8 @@ def main() -> None:
     host = args.host or settings["live"]["host"]
     port = args.port or int(settings["live"]["port"])
 
-    learner = LiveLearner(seed=args.seed, settings=settings, checkpoint_dir=args.checkpoint_dir)
+    learner = LiveLearner(seed=args.seed, settings=settings, checkpoint_dir=args.checkpoint_dir,
+                          resume=args.resume)
     server = ThreadingHTTPServer((host, port), make_handler(learner))
     print(f"Live learner on http://{host}:{port}  (PPO update every {learner.n_steps} decisions)", flush=True)
     print(f"Checkpoints: {args.checkpoint_dir}", flush=True)
